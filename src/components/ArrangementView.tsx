@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { projectStore } from '@/store/projectStore';
-import { editorStore, ZOOM_LEVELS } from '@/store/editorStore';
+import { editorStore, MAX_ARRANGEMENT_ZOOM, MIN_ARRANGEMENT_ZOOM } from '@/store/editorStore';
 import { selectionStore } from '@/store/selectionStore';
 import { panelLayout, type PanelRow } from '@/engine/trackGroups';
 import {
@@ -13,7 +13,13 @@ import {
   placementCount,
   unplacedPhrases,
 } from '@/engine/phrases';
-import { getBarBeats, getBarIndexAtBeat, getBarStartBeat, getTotalBeats } from '@/engine/timeline';
+import {
+  barMarkStep,
+  getBarBeats,
+  getBarIndexAtBeat,
+  getBarStartBeat,
+  getTotalBeats,
+} from '@/engine/timeline';
 import { formatTs, parseTs, TIME_SIGNATURES } from '@/engine/meterDisplay';
 import { PlayRangeRuler } from '@/components/PlayRangeRuler';
 import { SectionBand } from '@/components/SectionBand';
@@ -45,6 +51,24 @@ const ROW_ATTRIBUTE = 'data-arrangement-row';
 
 /** Height of the bar-number strip above the rows, in pixels. */
 const BAR_HEADER_HEIGHT = 28;
+
+/** Narrowest bar that shows its metre dropdown; on less, it would cover the next bar. */
+const MIN_METRE_PX = 72;
+
+/**
+ * How fast Ctrl+wheel zooms, and the most one event may count for.
+ *
+ * A trackpad pinch arrives as many events of a few pixels and a mouse notch as one of
+ * a hundred or so. The cap is what lets one rate suit both.
+ */
+const WHEEL_ZOOM_RATE = 0.01;
+const MAX_WHEEL_DELTA = 25;
+
+/** Pixels in one wheel "line", for browsers that report lines rather than pixels. */
+const WHEEL_LINE_PX = 16;
+
+/** The zoom slider's position for a scale: doublings away from 100%. */
+const zoomToSlider = (pixelsPerBeat: number): number => Math.log2(pixelsPerBeat / PIXELS_PER_BEAT);
 
 /**
  * The playback position line. The same red the piano roll draws its playhead in, so
@@ -155,6 +179,35 @@ export const ArrangementView: React.FC<ArrangementViewProps> = ({ playheadBeat =
     if (!element) return;
     if (Math.abs(element.scrollLeft - scrollX) > 0.5) element.scrollLeft = scrollX;
   }, [scrollX]);
+
+  /**
+   * Ctrl+wheel, which is also how a trackpad pinch arrives, zooms about the pointer.
+   *
+   * A native listener because React's are passive, and `preventDefault` is what stops
+   * the browser zooming the whole page as well. Everything is read live from the store,
+   * so it only needs installing when the pane appears.
+   */
+  const hasProject = project !== null;
+  useEffect(() => {
+    const element = scrollRef.current;
+    if (!element) return;
+
+    const handleWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+
+      const pixels = e.deltaMode === 0 ? e.deltaY : e.deltaY * WHEEL_LINE_PX;
+      const delta = Math.min(MAX_WHEEL_DELTA, Math.max(-MAX_WHEEL_DELTA, pixels));
+      const editor = editorStore.getState();
+      editor.setPixelsPerBeat(
+        editor.pixelsPerBeat * Math.exp(-delta * WHEEL_ZOOM_RATE),
+        e.clientX - element.getBoundingClientRect().left
+      );
+    };
+
+    element.addEventListener('wheel', handleWheel, { passive: false });
+    return () => element.removeEventListener('wheel', handleWheel);
+  }, [hasProject]);
 
   /** The bar under a viewport x, clamped to the grid. Read live, not closed over. */
   const barAt = (clientX: number): number => {
@@ -364,6 +417,7 @@ export const ArrangementView: React.FC<ArrangementViewProps> = ({ playheadBeat =
   const { bars, timeSignature: projectTs } = project;
   const totalBeats = getTotalBeats(bars, projectTs);
   const width = Math.max(1, totalBeats * pixelsPerBeat);
+  const markStep = barMarkStep(bars, projectTs, pixelsPerBeat);
   const rows = panelLayout(project.tracks, project.trackGroups ?? []);
   const library = unplacedPhrases(project.phrases, project.clips);
 
@@ -532,13 +586,15 @@ export const ArrangementView: React.FC<ArrangementViewProps> = ({ playheadBeat =
         indent ? 'bg-gray-900/40' : ''
       }`}
     >
-      {bars.map((bar, index) => (
-        <div
-          key={bar.id}
-          style={{ left: `${getBarStartBeat(bars, index, projectTs) * pixelsPerBeat}px` }}
-          className="absolute top-0 bottom-0 w-px bg-gray-800"
-        />
-      ))}
+      {bars.map((bar, index) =>
+        index % markStep !== 0 ? null : (
+          <div
+            key={bar.id}
+            style={{ left: `${getBarStartBeat(bars, index, projectTs) * pixelsPerBeat}px` }}
+            className="absolute top-0 bottom-0 w-px bg-gray-800"
+          />
+        )
+      )}
 
       {project.clips
         .filter(clip => shownClip(clip).trackId === trackId)
@@ -655,22 +711,29 @@ export const ArrangementView: React.FC<ArrangementViewProps> = ({ playheadBeat =
 
         <label className="flex items-center gap-1">
           Zoom
-          <select
+          {/* Logarithmic, so each doubling takes the same travel. */}
+          <input
+            type="range"
             aria-label="Zoom"
-            value={pixelsPerBeat}
-            onChange={e => setPixelsPerBeat(Number(e.target.value))}
-            className="bg-gray-700 border border-gray-600 rounded text-gray-200 px-1 focus:outline-none focus:border-indigo-500"
-          >
-            {ZOOM_LEVELS.map(level => (
-              <option key={level} value={level}>
-                {`${Math.round((level / PIXELS_PER_BEAT) * 100)}%`}
-              </option>
-            ))}
-          </select>
+            title="Double-click for 100%"
+            min={zoomToSlider(MIN_ARRANGEMENT_ZOOM)}
+            max={zoomToSlider(MAX_ARRANGEMENT_ZOOM)}
+            step="any"
+            value={zoomToSlider(pixelsPerBeat)}
+            onChange={e => setPixelsPerBeat(PIXELS_PER_BEAT * 2 ** Number(e.target.value))}
+            onDoubleClick={() => setPixelsPerBeat(PIXELS_PER_BEAT)}
+            // Or it would keep the focus, and with it every keyboard shortcut.
+            onPointerUp={e => e.currentTarget.blur()}
+            className="w-28 accent-indigo-500"
+          />
+          <span data-testid="zoom-percent" className="w-9 text-right tabular-nums text-gray-200">
+            {`${Math.round((pixelsPerBeat / PIXELS_PER_BEAT) * 100)}%`}
+          </span>
         </label>
 
         <span className="text-gray-500">
-          Drag a row to make a phrase · double-click a block to edit it
+          Drag a row to make a phrase · double-click a block to edit it · Ctrl+scroll to zoom ·
+          middle-drag to pan
         </span>
       </div>
 
@@ -719,34 +782,40 @@ export const ArrangementView: React.FC<ArrangementViewProps> = ({ playheadBeat =
                 bars that may be played in several places at once. */}
             <div
               style={{ width: `${width}px`, height: `${BAR_HEADER_HEIGHT}px` }}
-              className="relative border-b border-gray-700 bg-gray-800/60"
+              // Clipped, or the last bar's number would stretch the content past the end
+              // of the song whenever the bar is narrower than its label.
+              className="relative overflow-hidden border-b border-gray-700 bg-gray-800/60"
             >
-              {bars.map((bar, index) => (
-                <div
-                  key={bar.id}
-                  data-testid={`arrangement-bar-${index}`}
-                  style={{
-                    left: `${getBarStartBeat(bars, index, projectTs) * pixelsPerBeat}px`,
-                    width: `${beatsOfBar(index) * pixelsPerBeat}px`,
-                  }}
-                  className="absolute top-0 bottom-0 flex items-center gap-1 px-1 border-l border-gray-700 text-[10px] text-gray-400"
-                >
-                  <span>{index + 1}</span>
-                  <select
-                    data-testid={`bar-time-signature-${index}`}
-                    aria-label={`Time signature for bar ${index + 1}`}
-                    value={formatTs(bar.timeSignature ?? projectTs)}
-                    onChange={e => setBarTimeSignature(bar.id, parseTs(e.target.value))}
-                    className="bg-transparent border border-transparent rounded text-gray-400 hover:border-gray-600 focus:outline-none focus:border-indigo-500"
+              {bars.map((bar, index) =>
+                index % markStep !== 0 ? null : (
+                  <div
+                    key={bar.id}
+                    data-testid={`arrangement-bar-${index}`}
+                    style={{
+                      left: `${getBarStartBeat(bars, index, projectTs) * pixelsPerBeat}px`,
+                      width: `${beatsOfBar(index) * pixelsPerBeat}px`,
+                    }}
+                    className="absolute top-0 bottom-0 flex items-center gap-1 px-1 border-l border-gray-700 text-[10px] text-gray-400"
                   >
-                    {TIME_SIGNATURES.map(ts => (
-                      <option key={formatTs(ts)} value={formatTs(ts)}>
-                        {formatTs(ts)}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              ))}
+                    <span>{index + 1}</span>
+                    {beatsOfBar(index) * pixelsPerBeat >= MIN_METRE_PX && (
+                      <select
+                        data-testid={`bar-time-signature-${index}`}
+                        aria-label={`Time signature for bar ${index + 1}`}
+                        value={formatTs(bar.timeSignature ?? projectTs)}
+                        onChange={e => setBarTimeSignature(bar.id, parseTs(e.target.value))}
+                        className="bg-transparent border border-transparent rounded text-gray-400 hover:border-gray-600 focus:outline-none focus:border-indigo-500"
+                      >
+                        {TIME_SIGNATURES.map(ts => (
+                          <option key={formatTs(ts)} value={formatTs(ts)}>
+                            {formatTs(ts)}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                  </div>
+                )
+              )}
             </div>
 
             <div ref={rowsRef}>{rows.map(laneRows)}</div>

@@ -628,6 +628,25 @@ export function getTotalBeats(bars: Bar[], projectTs: TimeSignature): number {
   return bars.reduce((sum, bar) => sum + getBarBeats(bar, projectTs), 0);
 }
 
+/** Closest two bar marks may be drawn, in pixels. Room for a three-digit bar number. */
+const MIN_BAR_MARK_PX = 32;
+
+/**
+ * How many bars apart to draw bar lines and numbers so they stay legible at a scale.
+ *
+ * One when there is room for every bar, then doubling, so the marks that survive a
+ * zoom out are always a subset of the ones before it.
+ */
+export function barMarkStep(bars: Bar[], projectTs: TimeSignature, pixelsPerBeat: number): number {
+  const barPx = (getTotalBeats(bars, projectTs) * pixelsPerBeat) / bars.length;
+  // Also catches an empty project, whose average is not a number.
+  if (!(barPx > 0)) return 1;
+
+  let step = 1;
+  while (step * barPx < MIN_BAR_MARK_PX) step *= 2;
+  return step;
+}
+
 /** A segment together with where it sits on the project's absolute beat line. */
 export interface SegmentSpan {
   segment: ChordSegment;

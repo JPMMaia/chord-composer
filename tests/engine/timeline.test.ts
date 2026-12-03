@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
+  barMarkStep,
   getBarBeats,
   getBarStartBeat,
   getMeterPulse,
@@ -61,6 +62,24 @@ const laneLayout = (segments: ChordSegment[]): string[] =>
   segments.map((s) => `${s.id}@${s.startBeat}+${s.duration}/${s.lane ?? 0}`);
 
 describe("timeline", () => {
+  describe("barMarkStep", () => {
+    const bars = [makeBar(0), makeBar(1)];
+
+    it("marks every bar while there is room", () => {
+      expect(barMarkStep(bars, TS_4_4, 80)).toBe(1);
+      expect(barMarkStep(bars, TS_4_4, 8)).toBe(1);
+    });
+
+    it("doubles the gap as bars narrow", () => {
+      expect(barMarkStep(bars, TS_4_4, 7)).toBe(2);
+      expect(barMarkStep(bars, TS_4_4, 0.8)).toBe(16);
+    });
+
+    it("copes with no bars at all", () => {
+      expect(barMarkStep([], TS_4_4, 80)).toBe(1);
+    });
+  });
+
   describe("getBarBeats", () => {
     it("uses the bar's own time signature when present", () => {
       expect(getBarBeats(makeBar(0, [], TS_3_4), TS_4_4)).toBe(3);

@@ -17,6 +17,7 @@ import { FormulaPalette } from '@/components/FormulaPalette';
 import { ChordTimeline } from '@/components/ChordTimeline';
 import { PianoRoll } from '@/components/PianoRoll';
 import { HorizontalScrollbar } from '@/components/HorizontalScrollbar';
+import { PanSurface } from '@/components/PanSurface';
 import { SegmentInspector } from '@/components/SegmentInspector';
 import { ArrangementView } from '@/components/ArrangementView';
 import { PhraseInspector } from '@/components/PhraseInspector';
@@ -563,7 +564,7 @@ function App() {
         <InstrumentsPanel />
 
         {/* Center — palette strip, chord timeline, piano roll */}
-        <div className="flex-1 flex flex-col overflow-hidden">
+        <PanSurface className="flex-1 flex flex-col overflow-hidden">
           {/* One surface at a time. The palettes go with the timeline rather than
               staying put: they offer material to drop into a phrase, and there is
               nowhere in the arrangement for a chord to land. */}
@@ -622,7 +623,7 @@ function App() {
               getTotalBeats(surfaceBars, project.timeSignature) * pixelsPerBeat
             }
           />
-        </div>
+        </PanSurface>
 
         {/* Right Sidebar - Properties */}
         <div className="w-72 shrink-0 bg-gray-800 border-l border-gray-700 overflow-y-auto">

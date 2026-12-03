@@ -20,6 +20,9 @@ export const ARRANGEMENT_ROW_HEIGHT = 40;
 /** Width of the grab strip at a block's right edge, in pixels. Matches the band's. */
 export const CLIP_HANDLE_PX = 8;
 
+/** Narrowest block that gets a grab strip; on less, it would leave nothing to move by. */
+const MIN_RESIZABLE_PX = CLIP_HANDLE_PX * 3;
+
 export interface PhraseClipBlockProps {
   clipId: string;
   phrase: Phrase;
@@ -92,7 +95,7 @@ export const PhraseClipBlock: React.FC<PhraseClipBlockProps> = ({
     {/* The right edge only: a phrase starts where it starts, and dragging the left
         edge would have to mean either moving it or dropping its first bar, neither
         of which is what a resize grip promises. */}
-    {!ghost && onResizePointerDown && (
+    {!ghost && onResizePointerDown && width >= MIN_RESIZABLE_PX && (
       <div
         role="button"
         aria-label={`Resize ${phrase.name}`}

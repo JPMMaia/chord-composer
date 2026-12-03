@@ -1,5 +1,10 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { editorStore, ZOOM_LEVELS } from '@/store/editorStore';
+import {
+  editorStore,
+  MAX_ARRANGEMENT_ZOOM,
+  MIN_ARRANGEMENT_ZOOM,
+  ZOOM_LEVELS,
+} from '@/store/editorStore';
 import { DEFAULT_SNAP_BEATS, SNAP_OPTIONS } from '@/engine/timeline';
 import { MAX_SEGMENT_OCTAVE, MIN_SEGMENT_OCTAVE, PIXELS_PER_BEAT } from '@/utils/constants';
 
@@ -8,6 +13,7 @@ describe('editorStore', () => {
     editorStore.setState({
       snapBeats: DEFAULT_SNAP_BEATS,
       pixelsPerBeat: PIXELS_PER_BEAT,
+      parkedPixelsPerBeat: PIXELS_PER_BEAT,
       scrollX: 0,
       maxScrollX: 0,
       viewportWidth: 0,
@@ -50,13 +56,60 @@ describe('editorStore', () => {
       }
     });
 
-    it('ignores a level that is not on the menu', () => {
+    it('accepts any scale in the arrangement, within its limits', () => {
+      const { setPixelsPerBeat } = editorStore.getState();
+
+      setPixelsPerBeat(97.3);
+      expect(editorStore.getState().pixelsPerBeat).toBe(97.3);
+
+      setPixelsPerBeat(NaN);
+      expect(editorStore.getState().pixelsPerBeat).toBe(97.3);
+
+      setPixelsPerBeat(0);
+      expect(editorStore.getState().pixelsPerBeat).toBe(MIN_ARRANGEMENT_ZOOM);
+
+      setPixelsPerBeat(100_000);
+      expect(editorStore.getState().pixelsPerBeat).toBe(MAX_ARRANGEMENT_ZOOM);
+    });
+
+    it('doubles and halves in the arrangement', () => {
+      editorStore.getState().setPixelsPerBeat(30);
+      editorStore.getState().zoomOut();
+      expect(editorStore.getState().pixelsPerBeat).toBe(15);
+      editorStore.getState().zoomIn();
+      expect(editorStore.getState().pixelsPerBeat).toBe(30);
+    });
+
+    it('keeps a scale per view', () => {
+      editorStore.getState().setPixelsPerBeat(5);
+      editorStore.getState().setView('phrase');
+      expect(editorStore.getState().pixelsPerBeat).toBe(PIXELS_PER_BEAT);
+
+      editorStore.getState().setPixelsPerBeat(160);
+      // Opening another phrase from the phrase editor sets the same view again.
+      editorStore.getState().setView('phrase');
+      expect(editorStore.getState().pixelsPerBeat).toBe(160);
+
+      editorStore.getState().setView('arrangement');
+      expect(editorStore.getState().pixelsPerBeat).toBe(5);
+    });
+
+    it('keeps the beat under a given anchor in place', () => {
+      // 100px into a view scrolled to 300px is beat 5 at 80px/beat.
+      editorStore.setState({ scrollX: 300, maxScrollX: 100_000, viewportWidth: 400 });
+      editorStore.getState().setPixelsPerBeat(160, 100);
+      expect(editorStore.getState().scrollX).toBe(5 * 160 - 100);
+    });
+
+    it('ignores a level that is not on the phrase editor’s menu', () => {
+      editorStore.setState({ view: 'phrase' });
       editorStore.getState().setPixelsPerBeat(0);
       editorStore.getState().setPixelsPerBeat(97);
       expect(editorStore.getState().pixelsPerBeat).toBe(PIXELS_PER_BEAT);
     });
 
-    it('steps through the levels and stops at each end', () => {
+    it('steps through the phrase editor’s levels and stops at each end', () => {
+      editorStore.setState({ view: 'phrase' });
       editorStore.getState().setPixelsPerBeat(ZOOM_LEVELS[0]);
       editorStore.getState().zoomOut();
       expect(editorStore.getState().pixelsPerBeat).toBe(ZOOM_LEVELS[0]);

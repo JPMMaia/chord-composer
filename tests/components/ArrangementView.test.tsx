@@ -66,6 +66,7 @@ describe('ArrangementView', () => {
     editorStore.setState({
       snapBeats: DEFAULT_SNAP_BEATS,
       pixelsPerBeat: PIXELS_PER_BEAT,
+      parkedPixelsPerBeat: PIXELS_PER_BEAT,
       scrollX: 0,
       maxScrollX: 0,
       viewportWidth: 0,
@@ -392,6 +393,57 @@ describe('ArrangementView', () => {
     expect(clips()).toEqual([
       expect.objectContaining({ phraseId, trackId: trackId(1), startBar: 4 }),
     ]);
+  });
+
+  // ---------------------------------------------------------------------------
+  // Zoom
+  // ---------------------------------------------------------------------------
+
+  const scale = () => editorStore.getState().pixelsPerBeat;
+
+  it('zooms on Ctrl+wheel, and keeps the browser from zooming the page', () => {
+    render(<ArrangementView />);
+    const pane = screen.getByTestId('arrangement-scroll');
+
+    // `fireEvent` returns false when the event was default-prevented.
+    expect(fireEvent.wheel(pane, { deltaY: 100, ctrlKey: true })).toBe(false);
+    expect(scale()).toBeLessThan(PIXELS_PER_BEAT);
+
+    fireEvent.wheel(pane, { deltaY: -100, ctrlKey: true });
+    expect(scale()).toBeCloseTo(PIXELS_PER_BEAT);
+  });
+
+  it('leaves a plain wheel to scroll', () => {
+    render(<ArrangementView />);
+
+    expect(fireEvent.wheel(screen.getByTestId('arrangement-scroll'), { deltaY: 100 })).toBe(true);
+    expect(scale()).toBe(PIXELS_PER_BEAT);
+  });
+
+  it('zooms from the slider, and resets on a double-click', () => {
+    render(<ArrangementView />);
+    const slider = screen.getByLabelText(/^Zoom/);
+
+    fireEvent.change(slider, { target: { value: '-2' } });
+    expect(scale()).toBe(PIXELS_PER_BEAT / 4);
+    expect(screen.getByTestId('zoom-percent')).toHaveTextContent('25%');
+
+    fireEvent.doubleClick(slider);
+    expect(scale()).toBe(PIXELS_PER_BEAT);
+  });
+
+  it('thins out what no longer fits when bars get narrow', () => {
+    const clipId = state().addPhraseClip(trackId(0), 0, 1)!;
+    // 16px bars: too narrow for a metre dropdown, a number each, or a resize grip.
+    editorStore.setState({ pixelsPerBeat: 4 });
+    render(<ArrangementView />);
+
+    expect(screen.queryByTestId('bar-time-signature-0')).toBeNull();
+    expect(screen.getByTestId('arrangement-bar-2')).toBeInTheDocument();
+    expect(screen.queryByTestId('arrangement-bar-1')).toBeNull();
+    expect(
+      within(screen.getByTestId(`clip-${clipId}`)).queryByRole('button', { name: /^Resize / })
+    ).toBeNull();
   });
 
   // ---------------------------------------------------------------------------

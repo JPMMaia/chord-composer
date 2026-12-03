@@ -24,7 +24,11 @@ export function useFollowPlayhead(playheadBeat: number, isPlaying: boolean): voi
   useEffect(() => {
     if (!isPlaying) return;
 
-    const { scrollX, viewportWidth, pixelsPerBeat, setScrollX } = editorStore.getState();
+    const { scrollX, viewportWidth, pixelsPerBeat, isPanning, setScrollX } =
+      editorStore.getState();
+    // Or the view would jump between the hand dragging it and the playhead.
+    if (isPanning) return;
+
     // The panes' visible beat axis is the viewport minus the key column, which
     // does not scroll.
     const visibleWidth = viewportWidth - PIANO_KEYS_WIDTH;

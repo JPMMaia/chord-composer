@@ -1,7 +1,13 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { Bar, TimeSignature } from '@/types/music';
 import { editorStore } from '@/store/editorStore';
-import { getBarIndexAtBeat, getBarStartBeat, getTotalBeats, snapBeat } from '@/engine/timeline';
+import {
+  barMarkStep,
+  getBarIndexAtBeat,
+  getBarStartBeat,
+  getTotalBeats,
+  snapBeat,
+} from '@/engine/timeline';
 
 /**
  * A ruler with a play range on it: bar ticks, the range itself, and — where the
@@ -150,6 +156,7 @@ export const PlayRangeRuler: React.FC<PlayRangeRulerProps> = ({
   }, [rulerBeatAt, onRangeChange, pixelsPerBeat]);
 
   const totalBeats = getTotalBeats(bars, timeSignature);
+  const markStep = barMarkStep(bars, timeSignature, pixelsPerBeat);
 
   /**
    * Why the open menu's Remove is unavailable, or null when it can go ahead.
@@ -212,14 +219,18 @@ export const PlayRangeRuler: React.FC<PlayRangeRulerProps> = ({
         className="relative h-5 bg-gray-800 border-b border-gray-700 cursor-ew-resize select-none"
       >
         {/* Bar ticks, lining up with the bar lines below */}
-        {bars.map((bar, barIndex) => (
-          <div
-            key={bar.id}
-            data-testid="ruler-tick"
-            style={{ left: `${getBarStartBeat(bars, barIndex, timeSignature) * pixelsPerBeat}px` }}
-            className="absolute top-0 bottom-0 w-px bg-gray-600"
-          />
-        ))}
+        {bars.map((bar, barIndex) =>
+          barIndex % markStep !== 0 ? null : (
+            <div
+              key={bar.id}
+              data-testid="ruler-tick"
+              style={{
+                left: `${getBarStartBeat(bars, barIndex, timeSignature) * pixelsPerBeat}px`,
+              }}
+              className="absolute top-0 bottom-0 w-px bg-gray-600"
+            />
+          )
+        )}
 
         {shownRange && (
           <div

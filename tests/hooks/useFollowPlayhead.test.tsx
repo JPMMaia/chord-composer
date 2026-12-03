@@ -20,7 +20,7 @@ function follow(playheadBeat: number, isPlaying = true) {
 
 describe('useFollowPlayhead', () => {
   beforeEach(() => {
-    editorStore.setState({ scrollX: 0, maxScrollX: 0, viewportWidth: 0 });
+    editorStore.setState({ scrollX: 0, maxScrollX: 0, viewportWidth: 0, isPanning: false });
     editorStore.getState().setScrollExtent(CONTENT_WIDTH, VIEWPORT_WIDTH);
   });
 
@@ -48,6 +48,16 @@ describe('useFollowPlayhead', () => {
   it('does not follow while playback is stopped', () => {
     follow(20, false);
     expect(scrollX()).toBe(0);
+  });
+
+  it('holds off while the view is being dragged, then catches up', () => {
+    editorStore.getState().setPanning(true);
+    const { rerender } = follow(20);
+    expect(scrollX()).toBe(0);
+
+    editorStore.getState().setPanning(false);
+    rerender({ beat: 21, playing: true });
+    expect(scrollX()).toBe(21 * PIXELS_PER_BEAT - VISIBLE_WIDTH * 0.1);
   });
 
   it('starts following as soon as playback begins', () => {

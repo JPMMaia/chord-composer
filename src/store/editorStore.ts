@@ -5,13 +5,23 @@ import type { Scale } from '@/types/music';
 import { MAX_SEGMENT_OCTAVE, MIN_SEGMENT_OCTAVE, PIXELS_PER_BEAT } from '@/utils/constants';
 
 /**
- * Zoom stops, in pixels per beat, coarsest first.
+ * The phrase editor's zoom stops, in pixels per beat, coarsest first.
  *
  * Powers of two around the default so that halving and doubling always land on a
  * stop, and so a bar's width stays a round number of pixels at every level. The top
  * stop puts a thirty-second at 40px, which is comfortably grabbable.
  */
 export const ZOOM_LEVELS = [40, PIXELS_PER_BEAT, 160, 320];
+
+/**
+ * The arrangement's zoom limits, in pixels per beat: 1% to 400% of the default.
+ *
+ * A range rather than stops, because the arrangement places in whole bars and so has
+ * no fine grid that needs a round number of pixels. At the bottom a 4/4 bar is about
+ * three pixels wide, which puts several hundred of them on screen at once.
+ */
+export const MIN_ARRANGEMENT_ZOOM = PIXELS_PER_BEAT * 0.01;
+export const MAX_ARRANGEMENT_ZOOM = PIXELS_PER_BEAT * 4;
 
 interface EditorState {
   /**
@@ -36,9 +46,18 @@ interface EditorState {
    * The finest grid the editor offers is a thirty-second, which at the default scale
    * is ten pixels — narrower than a block's own resize grip. Zoom is what makes that
    * resolution actually editable rather than merely representable.
+   *
+   * This is the scale of the view on screen. Each view keeps its own, and `setView`
+   * swaps the other one in from `parkedPixelsPerBeat`.
    */
   pixelsPerBeat: number;
-  setPixelsPerBeat: (pixelsPerBeat: number) => void;
+  /** The scale of the view that is not on screen. */
+  parkedPixelsPerBeat: number;
+  /**
+   * `anchorX` is the point that stays put, in pixels from the left of the visible beat
+   * axis. It defaults to the middle of the viewport.
+   */
+  setPixelsPerBeat: (pixelsPerBeat: number, anchorX?: number) => void;
   zoomIn: () => void;
   zoomOut: () => void;
 
@@ -148,6 +167,10 @@ interface EditorState {
   timelineMouseBeat: number | null;
   setTimelineMouseBeat: (beat: number | null) => void;
 
+  /** Whether the view is being dragged by hand, which holds off the playhead follow. */
+  isPanning: boolean;
+  setPanning: (panning: boolean) => void;
+
   setScrollX: (x: number) => void;
   setScrollExtent: (contentWidth: number, viewportWidth: number) => void;
 }
@@ -165,6 +188,8 @@ export const editorStore = create<EditorState>((set, get) => ({
   view: 'arrangement',
 
   setView: (view: 'arrangement' | 'phrase') => {
+    const { view: previous, pixelsPerBeat, parkedPixelsPerBeat } = get();
+
     // Leaving the phrase editor disarms recording: a take needs a phrase to land in,
     // and the arrangement has none open. Done here rather than at the two places that
     // arm, so no future caller can leave the transport pulsing at nothing.
@@ -175,6 +200,12 @@ export const editorStore = create<EditorState>((set, get) => ({
         ? { view, recordArmed: false, phraseLoop: null }
         : { view, phraseLoop: null }
     );
+
+    // Only on a real change: opening a phrase from within the phrase editor sets the
+    // view it is already in, and swapping then would hand it the arrangement's scale.
+    if (view !== previous) {
+      set({ pixelsPerBeat: parkedPixelsPerBeat, parkedPixelsPerBeat: pixelsPerBeat });
+    }
   },
 
   snapBeats: DEFAULT_SNAP_BEATS,
@@ -187,33 +218,50 @@ export const editorStore = create<EditorState>((set, get) => ({
   },
 
   pixelsPerBeat: PIXELS_PER_BEAT,
+  parkedPixelsPerBeat: PIXELS_PER_BEAT,
 
-  setPixelsPerBeat: (pixelsPerBeat: number) => {
-    // Off-menu levels are refused for the same reason off-menu snap values are: the
-    // toolbar would be reporting a scale the view is not actually drawn at.
-    if (!ZOOM_LEVELS.includes(pixelsPerBeat)) return;
+  setPixelsPerBeat: (requested: number, anchorX?: number) => {
+    const { view, pixelsPerBeat: previous, scrollX, viewportWidth } = get();
 
-    const { pixelsPerBeat: previous, scrollX, viewportWidth } = get();
+    let pixelsPerBeat = requested;
+    if (view === 'arrangement') {
+      if (!Number.isFinite(requested)) return;
+      pixelsPerBeat = Math.min(MAX_ARRANGEMENT_ZOOM, Math.max(MIN_ARRANGEMENT_ZOOM, requested));
+    } else if (!ZOOM_LEVELS.includes(requested)) {
+      // Off-menu levels are refused for the same reason off-menu snap values are: the
+      // toolbar would be reporting a scale the view is not actually drawn at.
+      return;
+    }
     if (pixelsPerBeat === previous) return;
 
-    // Zoom about the middle of the viewport rather than its left edge, so the music
-    // under the centre of the view stays put instead of sliding away. `maxScrollX`
-    // still reflects the old scale here — `setScrollExtent` re-measures once the
-    // wider content lands — so the offset is stored raw and clamped on the next set.
-    const centre = scrollX + viewportWidth / 2;
-    const nextScrollX = Math.max(0, (centre * pixelsPerBeat) / previous - viewportWidth / 2);
+    // Zoom about a point in the viewport rather than its left edge, so the music under
+    // it stays put instead of sliding away. `maxScrollX` still reflects the old scale
+    // here — `setScrollExtent` re-measures once the resized content lands — so the
+    // offset is stored raw and clamped on the next set.
+    const anchor = anchorX ?? viewportWidth / 2;
+    const nextScrollX = Math.max(0, ((scrollX + anchor) * pixelsPerBeat) / previous - anchor);
 
     set({ pixelsPerBeat, scrollX: nextScrollX });
   },
 
   zoomIn: () => {
-    const index = ZOOM_LEVELS.indexOf(get().pixelsPerBeat);
-    get().setPixelsPerBeat(ZOOM_LEVELS[Math.min(ZOOM_LEVELS.length - 1, index + 1)]);
+    const { view, pixelsPerBeat, setPixelsPerBeat } = get();
+    if (view === 'arrangement') {
+      setPixelsPerBeat(pixelsPerBeat * 2);
+      return;
+    }
+    const index = ZOOM_LEVELS.indexOf(pixelsPerBeat);
+    setPixelsPerBeat(ZOOM_LEVELS[Math.min(ZOOM_LEVELS.length - 1, index + 1)]);
   },
 
   zoomOut: () => {
-    const index = ZOOM_LEVELS.indexOf(get().pixelsPerBeat);
-    get().setPixelsPerBeat(ZOOM_LEVELS[Math.max(0, index - 1)]);
+    const { view, pixelsPerBeat, setPixelsPerBeat } = get();
+    if (view === 'arrangement') {
+      setPixelsPerBeat(pixelsPerBeat / 2);
+      return;
+    }
+    const index = ZOOM_LEVELS.indexOf(pixelsPerBeat);
+    setPixelsPerBeat(ZOOM_LEVELS[Math.max(0, index - 1)]);
   },
 
   showAutomation: true,
@@ -318,6 +366,12 @@ export const editorStore = create<EditorState>((set, get) => ({
 
   setTimelineMouseBeat: (beat: number | null) => {
     set({ timelineMouseBeat: beat });
+  },
+
+  isPanning: false,
+
+  setPanning: (panning: boolean) => {
+    set({ isPanning: panning });
   },
 
   setScrollX: (x: number) => {

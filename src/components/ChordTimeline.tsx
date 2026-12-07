@@ -665,7 +665,13 @@ export const ChordTimeline: React.FC = () => {
     const current = selectionStore.getState().selectedSegmentIds;
 
     if (e.shiftKey) {
-      const order = flattenSegments(bars, trackKey).map(s => s.id);
+      // A range runs along one lane: the one pressed. Blocks in the other lanes
+      // stack above and below it and are not "between" the two ends. An anchor in
+      // another lane is not in this order, so the press falls back to this block.
+      const lane = laneOf(segment);
+      const order = flattenSegments(bars, trackKey)
+        .filter(s => laneOf(s) === lane)
+        .map(s => s.id);
       const anchor = selectionStore.getState().anchorSegmentId;
       const from = anchor ? order.indexOf(anchor) : -1;
       const to = order.indexOf(segment.id);

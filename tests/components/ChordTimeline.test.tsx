@@ -864,6 +864,32 @@ describe('ChordTimeline', () => {
       expect(selected()).toEqual([middle, last, fourth]);
     });
 
+    it('keeps a Shift+click range in the lane that was pressed', () => {
+      projectStore.getState().setTrackLaneCount(trackId(), 2);
+      render(<ChordTimeline />);
+      const items = cMajorChords();
+      for (const lane of [0, 1]) {
+        dropAt(bars()[0].id, items[0], 0, lane);
+        dropAt(bars()[0].id, items[1], 1, lane);
+        dropAt(bars()[0].id, items[2], 2, lane);
+      }
+      const inLane = (lane: number) =>
+        segments()
+          .filter(s => (s.lane ?? 0) === lane)
+          .sort((a, b) => a.startBeat - b.startBeat)
+          .map(s => s.id);
+      const [a0, b0, c0] = inLane(0);
+      const [, b1] = inLane(1);
+
+      press(a0);
+      press(c0, { shiftKey: true });
+      expect([...selected()].sort()).toEqual([a0, b0, c0].sort());
+
+      // The anchor is in lane 0, so a Shift+press in lane 1 has no range to span.
+      press(b1, { shiftKey: true });
+      expect(selected()).toEqual([b1]);
+    });
+
     it('keeps a multi-selection when one of its blocks is pressed', () => {
       render(<ChordTimeline />);
       const [first, middle, last] = threeBlocks();

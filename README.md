@@ -74,6 +74,24 @@ npm run desktop:build    # produce an installer under src-tauri/target/release/b
 > On Windows, run Cargo and Tauri commands from PowerShell or a Developer prompt, not
 > Git Bash. Git Bash's `/usr/bin/link` shadows the MSVC linker.
 
+### Android app (work in progress)
+
+The Android build is for sketching melodies and chord progressions. It plays through
+the built-in General MIDI sounds; VST3 hosting and the native audio engine are
+desktop-only.
+
+You need [Android Studio](https://developer.android.com/studio) with the SDK, the NDK
+and the command-line tools, plus `JAVA_HOME` (Android Studio's bundled JBR),
+`ANDROID_HOME` and `NDK_HOME` set. See Tauri's
+[Android prerequisites](https://tauri.app/start/prerequisites/#android). Then:
+
+```sh
+rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android i686-linux-android
+npx tauri android init   # once: generates src-tauri/gen/android
+npm run android          # run on an emulator or a connected device
+npm run android:build    # produce an APK
+```
+
 ## Development
 
 | Command | What it does |

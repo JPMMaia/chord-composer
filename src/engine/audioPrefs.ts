@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
-import { isTauri } from '@/engine/platform';
+import { isDesktopShell } from '@/engine/platform';
 
 /**
  * How hard the machine is asked to work to make sound, and how it is doing.
@@ -147,7 +147,7 @@ export function storeAudioPrefs(prefs: AudioPrefs): void {
 export async function applyBufferSize(frames: number | null): Promise<ApplyPrefsOutcome> {
   storeAudioPrefs({ ...loadAudioPrefs(), bufferFrames: frames });
 
-  if (!isTauri()) return { error: null, note: null };
+  if (!isDesktopShell()) return { error: null, note: null };
 
   try {
     const note = await invoke<string | null>('vst3_set_buffer_size', { frames });
@@ -169,7 +169,7 @@ export async function applyBufferSize(frames: number | null): Promise<ApplyPrefs
 export async function applyHeadroom(ms: number): Promise<void> {
   storeAudioPrefs({ ...loadAudioPrefs(), headroomMs: ms });
 
-  if (!isTauri()) return;
+  if (!isDesktopShell()) return;
 
   try {
     await invoke('vst3_set_headroom', { ms });
@@ -199,7 +199,7 @@ export async function applyResetOnStop(on: boolean): Promise<void> {
  * is first loaded — so this costs a session with no plugins in it nothing.
  */
 export async function primeAudioPrefs(): Promise<void> {
-  if (!isTauri()) return;
+  if (!isDesktopShell()) return;
 
   const prefs = loadAudioPrefs();
   await Promise.all([
@@ -233,7 +233,7 @@ export interface AudioHealth {
  * now rather than a total that only ever grows.
  */
 export async function readAudioHealth(): Promise<AudioHealth | null> {
-  if (!isTauri()) return null;
+  if (!isDesktopShell()) return null;
 
   try {
     return (await invoke<AudioHealth | null>('vst3_audio_health')) ?? null;

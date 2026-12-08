@@ -442,6 +442,8 @@ interface ProjectState {
   moveClip: (clipId: string, trackId: string, startBar: number) => void;
   removeClip: (clipId: string) => void;
   renamePhrase: (phraseId: string, name: string) => void;
+  /** Rename the project itself. Blank names are ignored. */
+  renameProject: (name: string) => void;
   setPhraseColor: (phraseId: string, color: string) => void;
   setPhraseLength: (phraseId: string, lengthBars: number) => void;
   /** Open empty bars up inside a phrase, pushing the bars from there on along. */
@@ -2435,6 +2437,14 @@ export const projectStore = create<ProjectState>((set, get) => ({
     set({
       project: recompiled({ ...project, clips: project.clips.filter(c => c.id !== clipId) }),
     });
+  },
+
+  renameProject: (name: string) => {
+    const project = get().project;
+    if (!project) return;
+    const trimmed = name.trim();
+    if (!trimmed || project.name === trimmed) return;
+    set({ project: { ...project, name: trimmed, updatedAt: new Date() } });
   },
 
   renamePhrase: (phraseId: string, name: string) => {

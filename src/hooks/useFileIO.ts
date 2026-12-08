@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Project } from '@/types/music';
 import {
   autoSaveToLocalStorage,
@@ -83,6 +83,18 @@ export interface UseFileIOResult {
   handleLoadInstruments: () => Promise<void>;
   /** Append from a `File` off the hidden input, for shells with no dialog. */
   handleLoadInstrumentsFile: (file: File) => Promise<void>;
+  /**
+   * True once start-up has reopened the remembered file and looked for unsaved work.
+   * Anything that saves on its own must wait for it, or it would write the empty
+   * project the app starts with over the real one.
+   */
+  ready: boolean;
+  /** Write to this file and adopt it as the current one. False when it failed. */
+  saveToRef: (ref: ProjectFileRef) => Promise<boolean>;
+  /** Read a file the app already knows about (no picker) and make it current. */
+  openRef: (ref: ProjectFileRef) => Promise<boolean>;
+  /** Make an already-parsed project current, adopting `ref` as its file if given. */
+  openProject: (project: Project, ref: ProjectFileRef | null) => void;
   /** Unsaved work found on start-up or on open, awaiting a decision. */
   recovery: RecoveryOffer | null;
   acceptRecovery: () => void;
@@ -210,9 +222,17 @@ export function useFileIO(): UseFileIOResult {
     }
   }, []);
 
+  // The auto-save slot holds the work being offered back until the user answers the
+  // offer. Writing to it before then would replace that work with whatever is on
+  // screen, which right after start-up is the empty piece the app opened with.
+  const holdingRecovery = useRef(false);
+  useEffect(() => {
+    holdingRecovery.current = recovery !== null;
+  }, [recovery]);
+
   // Debounced auto-save: every project change restarts the timer.
   useEffect(() => {
-    if (!project || !recoveryChecked) return;
+    if (!project || !recoveryChecked || recovery) return;
     if (project === projectFileStore.getState().savedSnapshot) {
       setAutoSaveStatus('idle');
       return;
@@ -221,7 +241,7 @@ export function useFileIO(): UseFileIOResult {
     setAutoSaveStatus('pending');
     const timer = setTimeout(() => void runAutoSave(), AUTO_SAVE_DELAY_MS);
     return () => clearTimeout(timer);
-  }, [project, recoveryChecked, savedSnapshot, runAutoSave]);
+  }, [project, recoveryChecked, recovery, savedSnapshot, runAutoSave]);
 
   // Closing the window inside the debounce window would otherwise lose the last few
   // seconds of work. Only the localStorage write is guaranteed to finish here — a
@@ -229,12 +249,24 @@ export function useFileIO(): UseFileIOResult {
   // for — so this is a best-effort flush, not a substitute for the timer above.
   useEffect(() => {
     const flush = () => {
+      if (holdingRecovery.current) return;
       const current = projectStore.getState().project;
       if (!current || current === projectFileStore.getState().savedSnapshot) return;
       void writeAutoSave(projectFileStore.getState().ref, current);
     };
+    // Android never fires `beforeunload` for an app it closes from the background;
+    // going hidden is the last moment a page there is sure to run anything.
+    const flushWhenHidden = () => {
+      if (document.visibilityState === 'hidden') flush();
+    };
     window.addEventListener('beforeunload', flush);
-    return () => window.removeEventListener('beforeunload', flush);
+    window.addEventListener('pagehide', flush);
+    document.addEventListener('visibilitychange', flushWhenHidden);
+    return () => {
+      window.removeEventListener('beforeunload', flush);
+      window.removeEventListener('pagehide', flush);
+      document.removeEventListener('visibilitychange', flushWhenHidden);
+    };
   }, []);
 
   const clearError = useCallback(() => setError(null), []);
@@ -350,6 +382,30 @@ export function useFileIO(): UseFileIOResult {
     // Mount-only: reopening again on a later render would throw away live edits.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  const openRef = useCallback(
+    async (target: ProjectFileRef): Promise<boolean> => {
+      setError(null);
+      try {
+        adopt(deserializeProject(await readRef(target)), target);
+        setRecovery(await findRecovery(target));
+        return true;
+      } catch (err) {
+        setError(toMessage(err, 'Failed to open the project file.'));
+        return false;
+      }
+    },
+    [adopt]
+  );
+
+  const openProject = useCallback(
+    (loaded: Project, from: ProjectFileRef | null) => {
+      setError(null);
+      setRecovery(null);
+      adopt(loaded, from);
+    },
+    [adopt]
+  );
 
   const handleOpen = useCallback(async () => {
     setError(null);
@@ -508,6 +564,10 @@ export function useFileIO(): UseFileIOResult {
     handleSaveInstruments,
     handleLoadInstruments,
     handleLoadInstrumentsFile,
+    ready: recoveryChecked,
+    saveToRef: saveTo,
+    openRef,
+    openProject,
     recovery,
     acceptRecovery,
     discardRecovery,

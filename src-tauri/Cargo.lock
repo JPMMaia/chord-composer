@@ -373,6 +373,7 @@ dependencies = [
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
+ "tauri-plugin-fs",
  "vst3",
  "windows 0.58.0",
 ]

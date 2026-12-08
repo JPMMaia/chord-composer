@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
-import { isTauri } from '@/engine/platform';
+import { isDesktopShell } from '@/engine/platform';
 import { vst3Ref } from '@/engine/instrumentRef';
 
 /**
@@ -37,7 +37,7 @@ let cached: Promise<Vst3PluginInfo[]> | null = null;
  *   installed since launch. Costs a full native scan.
  */
 export function listVst3Plugins(rescan = false): Promise<Vst3PluginInfo[]> {
-  if (!isTauri()) return Promise.resolve([]);
+  if (!isDesktopShell()) return Promise.resolve([]);
 
   if (!cached || rescan) {
     cached = invoke<Vst3PluginInfo[]>(rescan ? 'vst3_scan' : 'vst3_list')

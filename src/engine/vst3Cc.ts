@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
-import { isTauri } from '@/engine/platform';
+import { isDesktopShell } from '@/engine/platform';
 import { MAX_CC } from '@/engine/parameterAutomation';
 
 /**
@@ -46,7 +46,7 @@ const cached = new Map<string, Promise<Vst3CcInfo[]>>();
  *   exactly as `listVst3Params` does.
  */
 export function listVst3Cc(trackId: string, classId: string): Promise<Vst3CcInfo[]> {
-  if (!isTauri()) return Promise.resolve([]);
+  if (!isDesktopShell()) return Promise.resolve([]);
 
   const key = `${trackId} ${classId}`;
   const existing = cached.get(key);

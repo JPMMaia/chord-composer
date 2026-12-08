@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { listVst3Plugins, type Vst3PluginInfo } from '@/engine/vst3Catalog';
-import { isTauri } from '@/engine/platform';
+import { isDesktopShell } from '@/engine/platform';
 
 export interface Vst3PluginsState {
   plugins: Vst3PluginInfo[];
@@ -25,10 +25,10 @@ export interface Vst3PluginsState {
  */
 export function useVst3Plugins(): Vst3PluginsState {
   const [plugins, setPlugins] = useState<Vst3PluginInfo[]>([]);
-  const [loading, setLoading] = useState(isTauri());
+  const [loading, setLoading] = useState(isDesktopShell());
 
   useEffect(() => {
-    if (!isTauri()) return;
+    if (!isDesktopShell()) return;
 
     let cancelled = false;
 

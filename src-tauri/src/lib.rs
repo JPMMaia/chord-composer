@@ -1,13 +1,43 @@
+// The native audio engine and VST3 hosting are desktop-only: the Android build
+// makes its sound in the webview, exactly as the browser build does.
+#[cfg(desktop)]
 pub mod audio;
 pub mod localfile;
 pub mod projectfile;
+#[cfg(desktop)]
 pub mod vst3;
+
+/// The native half of Chord Composer on Android: files only.
+///
+/// The frontend asks `isDesktopShell()` before touching any engine command, so
+/// none of the `vst3_*` commands are registered here.
+#[cfg(mobile)]
+#[tauri::mobile_entry_point]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_fs::init())
+        .invoke_handler(tauri::generate_handler![
+            projectfile::project_list,
+            projectfile::project_read,
+            projectfile::project_write,
+            projectfile::project_exists,
+            projectfile::project_remove,
+            projectfile::project_modified_ms,
+            localfile::file_read_text,
+            localfile::file_read_bytes,
+            localfile::file_exists,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running tauri application");
+}
 
 /// The native half of Chord Composer.
 ///
 /// The webview keeps making its own sound through Web Audio; everything here is
 /// additive, so a build with no plugins installed behaves exactly like the
 /// browser build.
+#[cfg(desktop)]
 pub fn run() {
     let app = tauri::Builder::default()
         .manage(vst3::Vst3State::default())

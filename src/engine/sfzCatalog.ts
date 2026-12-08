@@ -1,4 +1,4 @@
-import { isTauri } from '@/engine/platform';
+import { isDesktopShell } from '@/engine/platform';
 import { fileNameOf, readLocalText } from '@/engine/localFile';
 import { parseSfz } from '@/engine/sfzParser';
 import { sfzRef } from '@/engine/instrumentRef';
@@ -90,7 +90,7 @@ export function sfzOption(info: SfzInstrumentInfo): { value: string; label: stri
  * way to read what it would return.
  */
 export async function pickSfzFile(): Promise<SfzInstrumentInfo | null> {
-  if (!isTauri()) return null;
+  if (!isDesktopShell()) return null;
 
   const { open } = await import('@tauri-apps/plugin-dialog');
   const path = await open({

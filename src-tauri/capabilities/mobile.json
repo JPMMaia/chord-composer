@@ -1,0 +1,8 @@
+{
+  "$schema": "../gen/schemas/mobile-schema.json",
+  "identifier": "mobile",
+  "description": "Android only: reading and writing the file the system picker chose, for importing and exporting projects. Those are `content://` addresses, which only the filesystem plugin can open; the projects themselves live in app storage and go through the app's own `project_*` commands, as on desktop.",
+  "platforms": ["android", "iOS"],
+  "windows": ["*"],
+  "permissions": ["fs:allow-read-file", "fs:allow-write-file"]
+}

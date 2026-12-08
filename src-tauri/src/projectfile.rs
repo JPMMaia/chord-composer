@@ -75,3 +75,42 @@ pub fn project_modified_ms(path: String) -> Option<f64> {
     let since_epoch = modified.duration_since(UNIX_EPOCH).ok()?;
     Some(since_epoch.as_secs_f64() * 1000.0)
 }
+
+/// One project file in a folder, as `project_list` reports it.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectListEntry {
+    path: String,
+    modified_ms: Option<f64>,
+}
+
+/// The project files directly inside `dir`: every `.json` except auto-save sidecars.
+///
+/// Used by the phone's projects screen, which keeps each project as a file in the
+/// app's private storage. A folder that does not exist yet is an empty list, not an
+/// error: it is what a first launch looks like, and the first save creates it.
+#[tauri::command]
+pub fn project_list(dir: String) -> Result<Vec<ProjectListEntry>, String> {
+    let entries = match std::fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(format!("Could not list {dir}: {e}")),
+    };
+
+    let mut found = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().to_lowercase();
+        if !path.is_file() || !name.ends_with(".json") || name.ends_with(".autosave.json") {
+            continue;
+        }
+        let modified_ms = entry
+            .metadata()
+            .ok()
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map(|d| d.as_secs_f64() * 1000.0);
+        found.push(ProjectListEntry { path: path.to_string_lossy().into_owned(), modified_ms });
+    }
+    Ok(found)
+}

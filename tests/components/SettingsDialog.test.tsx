@@ -20,7 +20,7 @@ import {
   reportVelocity,
   resetMidiPrefsCache,
 } from '@/engine/midiPrefs';
-import { isTauri } from '@/engine/platform';
+import { isDesktopShell } from '@/engine/platform';
 
 vi.mock('@/engine/audioOutput', () => ({
   listOutputDevices: vi.fn(),
@@ -41,7 +41,7 @@ vi.mock('@/engine/audioPrefs', async importActual => ({
   readAudioHealth: vi.fn(),
 }));
 
-vi.mock('@/engine/platform', () => ({ isTauri: vi.fn() }));
+vi.mock('@/engine/platform', () => ({ isDesktopShell: vi.fn() }));
 
 const DEVICES = [
   { name: 'Speakers (2- B2)', isDefault: true },
@@ -86,7 +86,7 @@ describe('SettingsDialog', () => {
     vi.mocked(applyResetOnStop).mockResolvedValue(undefined);
     vi.mocked(loadAudioPrefs).mockReturnValue({ bufferFrames: null, headroomMs: 0, resetOnStop: true });
     vi.mocked(readAudioHealth).mockResolvedValue(HEALTH);
-    vi.mocked(isTauri).mockReturnValue(true);
+    vi.mocked(isDesktopShell).mockReturnValue(true);
     localStorage.removeItem(MIDI_PREFS_STORAGE_KEY);
     resetMidiPrefsCache();
   });
@@ -292,7 +292,7 @@ describe('SettingsDialog', () => {
 
     // There is no plugin engine in a browser, so there is nothing to size.
     it('is not offered outside the desktop build', async () => {
-      vi.mocked(isTauri).mockReturnValue(false);
+      vi.mocked(isDesktopShell).mockReturnValue(false);
       open();
 
       await screen.findByLabelText('Output device');

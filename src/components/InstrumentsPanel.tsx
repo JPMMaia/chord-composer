@@ -14,7 +14,7 @@ import {
 } from '@/engine/scheduler';
 import { vst3Latency } from '@/engine/vst3Editor';
 import { openVst3Editor } from '@/engine/vst3Editor';
-import { isTauri } from '@/engine/platform';
+import { isDesktopShell } from '@/engine/platform';
 import { useVst3Plugins, type Vst3PluginsState } from '@/hooks/useVst3Plugins';
 import { useSfzInstruments, type SfzInstrumentsState } from '@/hooks/useSfzInstruments';
 import { MAX_TRACK_VOLUME, trackColorAt } from '@/utils/constants';
@@ -847,7 +847,7 @@ const InstrumentRow: React.FC<InstrumentRowProps> = ({
 
         {/* Desktop only: there is no way to read a file by path in a browser, so
             offering to load one there could only ever fail. */}
-        {isTauri() && (
+        {isDesktopShell() && (
           <optgroup label="SFZ">
             {sfzOptions.map(option => (
               <option key={option.value} value={option.value}>

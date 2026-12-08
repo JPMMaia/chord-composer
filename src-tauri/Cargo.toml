@@ -28,6 +28,16 @@ serde_json = "1"
 # which is exactly the case quick-save has to survive.
 tauri-plugin-dialog = "2"
 
+# Android only: the file picker there hands back `content://` addresses rather than
+# paths, which no `std::fs` call can open. The filesystem plugin reads and writes
+# them through the platform's content resolver, so import and export go through it.
+[target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
+tauri-plugin-fs = "2"
+
+# Everything below drives the native engine, which is desktop-only. The Android
+# build makes its sound in the webview, as the browser build does, so these are
+# left out there — cpal in particular would otherwise pull in Oboe's C++ build.
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 # Raw COM bindings generated from the VST 3.8 headers. MIT/Apache — which is the
 # whole reason this is possible without relicensing the project.
 vst3 = "0.3"

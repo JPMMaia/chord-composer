@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { renderHook, waitFor } from '@testing-library/react';
+import { renderHook, waitFor, act } from '@testing-library/react';
 import type { ProjectFileRef } from '@/engine/projectFile';
 
 // Hoisted, because `vi.mock` factories run before the module body does.
@@ -21,7 +21,7 @@ vi.mock('@/engine/refStorage', () => ({
 import { useFileIO } from '@/hooks/useFileIO';
 import { projectStore } from '@/store/projectStore';
 import { projectFileStore } from '@/store/projectFileStore';
-import { serializeProject } from '@/engine/fileIO';
+import { serializeProject, autoSaveToLocalStorage, loadFromLocalStorage } from '@/engine/fileIO';
 import { selectionStore } from '@/store/selectionStore';
 
 function asTauri(): void {
@@ -209,5 +209,47 @@ describe('instrument templates', () => {
 
     await waitFor(() => expect(result.current.error).toMatch(/instruments/i));
     expect(projectStore.getState().project!.tracks).toHaveLength(1);
+  });
+});
+
+describe('a pending recovery offer', () => {
+  beforeEach(() => {
+    state.remembered = null;
+    invoke.mockReset();
+    localStorage.clear();
+    projectStore.getState().resetProject();
+    projectFileStore.setState({ ref: null, savedSnapshot: null });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    localStorage.clear();
+  });
+
+  it('is not overwritten by auto-save before the user answers it', async () => {
+    // Unsaved work from the last session, with something in it.
+    projectStore.getState().createProject();
+    projectStore.getState().addBar();
+    projectStore.getState().addBar();
+    projectStore.getState().addBar();
+    const unsaved = projectStore.getState().project!;
+    // Resetting clears the slot, so the work goes in after.
+    projectStore.getState().resetProject();
+    projectStore.getState().createProject();
+    autoSaveToLocalStorage(unsaved);
+
+    const { result } = renderHook(() => useFileIO());
+    await waitFor(() => expect(result.current.recovery).not.toBeNull());
+
+    // Edits made while the offer is on screen — on the phone, opening the empty
+    // project's phrase is one, and nobody touched anything.
+    vi.useFakeTimers();
+    act(() => projectStore.getState().addBar());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000);
+    });
+    window.dispatchEvent(new Event('beforeunload'));
+
+    expect(loadFromLocalStorage()?.bars.length).toBe(3);
   });
 });

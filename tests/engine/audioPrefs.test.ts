@@ -13,16 +13,16 @@ import {
   readAudioHealth,
   storeAudioPrefs,
 } from '@/engine/audioPrefs';
-import { isTauri } from '@/engine/platform';
+import { isDesktopShell } from '@/engine/platform';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
-vi.mock('@/engine/platform', () => ({ isTauri: vi.fn() }));
+vi.mock('@/engine/platform', () => ({ isDesktopShell: vi.fn() }));
 
 describe('audio preferences', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     localStorage.clear();
-    vi.mocked(isTauri).mockReturnValue(true);
+    vi.mocked(isDesktopShell).mockReturnValue(true);
     vi.mocked(invoke).mockResolvedValue(null);
   });
 
@@ -103,7 +103,7 @@ describe('audio preferences', () => {
     });
 
     it('does nothing native in a browser', async () => {
-      vi.mocked(isTauri).mockReturnValue(false);
+      vi.mocked(isDesktopShell).mockReturnValue(false);
       await applyBufferSize(512);
 
       expect(invoke).not.toHaveBeenCalled();
@@ -186,7 +186,7 @@ describe('audio preferences', () => {
     });
 
     it('does nothing in a browser', async () => {
-      vi.mocked(isTauri).mockReturnValue(false);
+      vi.mocked(isDesktopShell).mockReturnValue(false);
       await primeAudioPrefs();
 
       expect(invoke).not.toHaveBeenCalled();
@@ -195,7 +195,7 @@ describe('audio preferences', () => {
 
   describe('reading how the engine is doing', () => {
     it('answers null where there is no engine to ask', async () => {
-      vi.mocked(isTauri).mockReturnValue(false);
+      vi.mocked(isDesktopShell).mockReturnValue(false);
       expect(await readAudioHealth()).toBeNull();
     });
 

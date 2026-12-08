@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
-import { isTauri } from '@/engine/platform';
+import { isDesktopShell } from '@/engine/platform';
 
 /**
  * A plugin's own editor window.
@@ -16,13 +16,13 @@ export async function openVst3Editor(
   classId: string,
   title: string
 ): Promise<void> {
-  if (!isTauri()) return;
+  if (!isDesktopShell()) return;
   await invoke('vst3_open_editor', { trackId, classId, title });
 }
 
 /** Close a track's plugin editor, if it has one open. */
 export async function closeVst3Editor(trackId: string): Promise<void> {
-  if (!isTauri()) return;
+  if (!isDesktopShell()) return;
   await invoke('vst3_close_editor', { trackId });
 }
 
@@ -36,12 +36,12 @@ export async function closeVst3Editor(trackId: string): Promise<void> {
  * tells the user which of the two they are dealing with.
  */
 export async function vst3Latency(trackId: string): Promise<number | null> {
-  if (!isTauri()) return null;
+  if (!isDesktopShell()) return null;
   return invoke<number | null>('vst3_latency', { trackId });
 }
 
 /** Whether a track's editor window is currently open. */
 export async function isVst3EditorOpen(trackId: string): Promise<boolean> {
-  if (!isTauri()) return false;
+  if (!isDesktopShell()) return false;
   return invoke<boolean>('vst3_editor_is_open', { trackId });
 }

@@ -3,8 +3,11 @@
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>chord-composer-app</title>
+    <!-- No pinch-zoom of the page itself: on a phone the editor is the whole screen,
+         and a stray two-finger touch would otherwise shrink the controls away. -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1, user-scalable=no" />
+    <meta name="theme-color" content="#0f172a" />
+    <title>Chord Composer</title>
   </head>
   <body>
     <div id="root"></div>

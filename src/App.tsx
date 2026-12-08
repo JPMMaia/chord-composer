@@ -51,6 +51,8 @@ import {
 import { projectScale } from '@/engine/scales';
 import type { Bar, ChordSegment, Project, TimeSignature } from '@/types/music';
 import { PIANO_KEYS_WIDTH } from '@/utils/constants';
+import { isMobile } from '@/engine/platform';
+import { MobileShell } from '@/components/mobile/MobileShell';
 
 /**
  * The bars a play range covers, as "2–4" or just "2" for a range inside one bar.
@@ -72,6 +74,9 @@ function barRangeLabel(
 function App() {
   /** Whether the machine settings are open. Owned here, like every other dialog. */
   const [settingsOpen, setSettingsOpen] = useState(false);
+
+  /** Phone layout or desktop. Decided once: a device does not change which it is. */
+  const [mobile] = useState(isMobile);
 
   // What this machine was last set to, handed to the plugin engine before it can
   // have started: the Rust side begins each session knowing nothing, so a block
@@ -503,6 +508,26 @@ function App() {
   }, []);
 
   if (!project) return null;
+
+  // The phone gets its own screen over the same project, playback, undo and files.
+  if (mobile) {
+    return (
+      <UndoRedoContext.Provider value={undoRedoValue}>
+      <FileIOContext.Provider value={fileIO}>
+        <MobileShell
+          isPlaying={isPlaying}
+          isPaused={isPaused}
+          isLoading={isLoading}
+          onPlay={handlePlay}
+          onPause={pause}
+          onStop={stop}
+          playheadBeat={playheadBeat}
+          ensureAudio={ensureAudio}
+        />
+      </FileIOContext.Provider>
+      </UndoRedoContext.Provider>
+    );
+  }
 
   return (
     <UndoRedoContext.Provider value={undoRedoValue}>

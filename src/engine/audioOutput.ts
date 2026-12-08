@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
-import { isTauri } from '@/engine/platform';
+import { isDesktopShell } from '@/engine/platform';
 
 /**
  * Which speakers the app plays through.
@@ -137,7 +137,7 @@ async function enumerate(): Promise<MediaDeviceInfo[]> {
  * list is all there is — and it is empty until the permission is granted.
  */
 export async function listOutputDevices(): Promise<AudioOutputDevice[]> {
-  if (isTauri()) {
+  if (isDesktopShell()) {
     try {
       return await invoke<AudioOutputDevice[]>('audio_output_devices');
     } catch {
@@ -257,7 +257,7 @@ export async function applyOutputDevice(name: string | null): Promise<ApplyOutco
   const webAudio = registered ? await aimWebAudio(name, registered) : null;
 
   let native: string | null = null;
-  if (isTauri()) {
+  if (isDesktopShell()) {
     try {
       await invoke('vst3_set_output_device', { name });
     } catch (error) {

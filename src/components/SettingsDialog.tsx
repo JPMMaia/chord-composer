@@ -28,7 +28,7 @@ import {
   subscribeLastVelocity,
   type MidiPrefs,
 } from '@/engine/midiPrefs';
-import { isTauri } from '@/engine/platform';
+import { isDesktopShell } from '@/engine/platform';
 
 const BUTTON_CLASS =
   'px-2 py-1 text-xs bg-gray-700 border border-gray-600 rounded text-gray-200 hover:bg-gray-600 focus:outline-none focus:border-indigo-500';
@@ -235,7 +235,7 @@ const AudioTab: React.FC = () => {
         </div>
       )}
 
-      {isTauri() && (
+      {isDesktopShell() && (
         <div>
           <label htmlFor="audio-buffer-size" className="block text-xs text-gray-400 mb-1">
             Block size
@@ -274,7 +274,7 @@ const AudioTab: React.FC = () => {
       )}
 
       <p className="text-xs text-gray-500">
-        {isTauri()
+        {isDesktopShell()
           ? 'The device moves the built-in instruments and any hosted VST3 plugins. A plugin engine already running keeps playing through the change.'
           : 'Moves everything this page plays. Block size belongs to the desktop build, which is where plugins are hosted.'}
       </p>
@@ -307,7 +307,7 @@ const PerformanceTab: React.FC = () => {
     }
   };
 
-  if (!isTauri()) {
+  if (!isDesktopShell()) {
     return (
       <p className="text-xs text-gray-500">
         Rendering belongs to the desktop build, which is where plugins are hosted.

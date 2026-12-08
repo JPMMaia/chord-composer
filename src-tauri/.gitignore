@@ -1,2 +1,5 @@
 /target/
-/gen/
+# Regenerated on every build. `gen/android` is not: `tauri android init` writes it
+# once, it is edited by hand (manifest, orientation), and it carries its own
+# .gitignore for Gradle's output.
+/gen/schemas/

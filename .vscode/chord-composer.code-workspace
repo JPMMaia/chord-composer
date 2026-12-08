@@ -1,0 +1,66 @@
+{
+  "folders": [{ "path": ".." }],
+  "settings": {},
+  "tasks": {
+    "version": "2.0.0",
+    "tasks": [
+      {
+        "label": "Android: Pair device (wireless, once per PC)",
+        "detail": "Only for a phone this PC has never paired with. Phone: Wireless debugging → Pair device with pairing code. After that adb finds the phone by itself (mDNS); there is no connect step.",
+        "type": "process",
+        "command": "${env:ANDROID_HOME}\\platform-tools\\adb.exe",
+        "args": ["pair", "${input:pairAddress}", "${input:pairCode}"],
+        "problemMatcher": []
+      },
+      {
+        "label": "Android: List devices",
+        "type": "process",
+        "command": "pwsh",
+        "args": ["-NoProfile", "-File", "${workspaceFolder}\\scripts\\android.ps1", "devices"],
+        "problemMatcher": []
+      },
+      {
+        "label": "Android: Build APK (debug, arm64)",
+        "detail": "Debug-signed, so it installs without a keystore. arm64 only, which covers real phones and keeps the build short.",
+        "type": "shell",
+        "command": "npx tauri android build --apk --debug --target aarch64",
+        "group": "build",
+        "problemMatcher": []
+      },
+      {
+        "label": "Android: Install APK",
+        "detail": "On the one device that is online, ignoring stale offline entries.",
+        "type": "process",
+        "command": "pwsh",
+        "args": ["-NoProfile", "-File", "${workspaceFolder}\\scripts\\android.ps1", "install"],
+        "problemMatcher": []
+      },
+      {
+        "label": "Android: Launch app",
+        "type": "process",
+        "command": "pwsh",
+        "args": ["-NoProfile", "-File", "${workspaceFolder}\\scripts\\android.ps1", "launch"],
+        "problemMatcher": []
+      },
+      {
+        "label": "Android: Build, install and launch",
+        "dependsOrder": "sequence",
+        "dependsOn": ["Android: Build APK (debug, arm64)", "Android: Install APK", "Android: Launch app"],
+        "group": { "kind": "build", "isDefault": true },
+        "problemMatcher": []
+      }
+    ],
+    "inputs": [
+      {
+        "id": "pairAddress",
+        "type": "promptString",
+        "description": "Pairing IP:port, from 'Pair device with pairing code' (e.g. 192.168.1.20:37099)"
+      },
+      {
+        "id": "pairCode",
+        "type": "promptString",
+        "description": "Six-digit Wi-Fi pairing code"
+      }
+    ]
+  }
+}

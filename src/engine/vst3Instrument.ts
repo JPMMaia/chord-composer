@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
-import { isTauri } from '@/engine/platform';
+import { isDesktopShell } from '@/engine/platform';
 import type { Instrument, ScheduledNote } from '@/engine/instrument';
 import type { AutomationTarget, Project } from '@/types/music';
 
@@ -113,7 +113,7 @@ let lastTransport: Vst3Transport | null = null;
  * Safe to call on every scheduling pass: an unchanged transport sends nothing.
  */
 export function setVst3Transport(transport: Vst3Transport): void {
-  if (!isTauri()) return;
+  if (!isDesktopShell()) return;
   if (
     lastTransport &&
     lastTransport.playing === transport.playing &&
@@ -154,7 +154,7 @@ export function setVst3Transport(transport: Vst3Transport): void {
  * engine at all, which includes every browser.
  */
 export async function resetVst3Plugins(): Promise<number> {
-  if (!isTauri()) return 0;
+  if (!isDesktopShell()) return 0;
 
   try {
     return (await invoke<number>('vst3_reset_all')) ?? 0;

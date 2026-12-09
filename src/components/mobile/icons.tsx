@@ -43,6 +43,20 @@ const PATHS = {
   rename: <path d="M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4" />,
   import: <path d="M12 4v11M7 10l5 5 5-5M5 20h14" />,
   export: <path d="M12 15V4M7 9l5-5 5 5M5 20h14" />,
+  repeat: (
+    <>
+      <path d="M17 2l3 3-3 3" />
+      <path d="M4 11V9a4 4 0 0 1 4-4h12" />
+      <path d="M7 22l-3-3 3-3" />
+      <path d="M20 13v2a4 4 0 0 1-4 4H4" />
+    </>
+  ),
+  link: (
+    <>
+      <path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1" />
+      <path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" />
+    </>
+  ),
 } as const;
 
 export type IconName = keyof typeof PATHS;

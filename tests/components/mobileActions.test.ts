@@ -7,20 +7,30 @@ import { blockPitches, laneRow, placedSegments, type PlacedSegment } from '@/eng
 import { trackLaneCount } from '@/engine/timeline';
 import {
   addLane,
+  editClip,
   followKey,
   melodyNote,
+  moveClipTo,
+  newPhraseAt,
+  newSectionAt,
+  nudgeClip,
   openTrackPhrase,
   removeLane,
+  repeatClip,
   repitchNote,
   resetVoicing,
+  resizeClip,
   resizeNote,
   setAlter,
   setBreak,
+  setClipLength,
   setInversion,
+  setSectionSpan,
   setSpacing,
   setTriadColour,
   setVelocity,
   shiftOctave,
+  showSong,
   toggleDoubling,
   toggleTone,
   writeNote,
@@ -346,5 +356,122 @@ describe('the desktop options, on the phone', () => {
 
     shiftOctave(trackId(), triadAt(4), -1);
     expect(sounding(rows().lane(0)[1])).toEqual([48, 52, 55]);
+  });
+});
+
+describe('the song screen', () => {
+  const clips = () => projectStore.getState().project!.clips;
+  const firstClip = () => clips().find(c => c.trackId === trackId() && c.startBar === 0)!;
+
+  it('closes the phrase, so Play plays the song', () => {
+    showSong();
+    expect(projectStore.getState().editingPhraseId).toBeNull();
+  });
+
+  it('starts a new phrase in an empty bar, as long as the room before the next block', () => {
+    showSong();
+    // The instrument's own phrase covers bars 1-4; one more is placed at bar 7.
+    const later = newPhraseAt(trackId(), 6);
+    expect(later).not.toBeNull();
+    const id = newPhraseAt(trackId(), 4);
+    const placed = clips().find(c => c.id === id)!;
+    const phrase = phraseById(projectStore.getState().project!.phrases, placed.phraseId)!;
+    expect(phrase.bars.length).toBe(2);
+    expect(newPhraseAt(trackId(), 1)).toBeNull();
+  });
+
+  it('copies a block right after itself with music of its own, or linked to the same music', () => {
+    writeNote(trackId(), 0, melodyNote(60, 1, C_MAJOR));
+    showSong();
+    const copyId = repeatClip(firstClip().id, false);
+    const copy = clips().find(c => c.id === copyId)!;
+    expect(copy.startBar).toBe(4);
+    expect(copy.phraseId).not.toBe(firstClip().phraseId);
+
+    const linkId = repeatClip(firstClip().id, true);
+    const link = clips().find(c => c.id === linkId)!;
+    expect(link.startBar).toBe(8);
+    expect(link.phraseId).toBe(firstClip().phraseId);
+  });
+
+  it('opens the block that was picked, not the instrument\'s first one', () => {
+    showSong();
+    const link = repeatClip(firstClip().id, true)!;
+    expect(editClip(link)).toBe(true);
+    expect(projectStore.getState().editingClipId).toBe(link);
+  });
+
+  it('nudges a block a bar at a time, and refuses to move onto a neighbour', () => {
+    showSong();
+    const second = newPhraseAt(trackId(), 5)!;
+    nudgeClip(firstClip().id, 1);
+    expect(clips().find(c => c.startBar === 1)).toBeDefined();
+    nudgeClip(clips().find(c => c.startBar === 1)!.id, 1);
+    expect(clips().find(c => c.startBar === 2)).toBeUndefined();
+    expect(clips().find(c => c.id === second)!.startBar).toBe(5);
+  });
+
+  it('resizes a phrase by whole bars, never below one, as one undo step', () => {
+    showSong();
+    const id = firstClip().id;
+    const length = () => phraseById(projectStore.getState().project!.phrases, clips().find(c => c.id === id)!.phraseId)!.bars.length;
+    const before = projectStore.getState().project;
+    resizeClip(id, 1);
+    expect(length()).toBe(5);
+    undo();
+    expect(projectStore.getState().project).toBe(before);
+    for (let i = 0; i < 6; i++) resizeClip(id, -1);
+    expect(length()).toBe(1);
+  });
+});
+
+describe('dragging on the song screen', () => {
+  const clips = () => projectStore.getState().project!.clips;
+  const ownClip = () => clips().find(c => c.trackId === trackId())!;
+
+  it('moves a block onto another instrument\'s row, as one undo step', () => {
+    const strings = projectStore.getState().addTrack()!;
+    showSong();
+    const before = projectStore.getState().project;
+    const id = ownClip().id;
+
+    expect(moveClipTo(id, strings, 2)).toBe(true);
+    expect(clips().find(c => c.id === id)).toMatchObject({ trackId: strings, startBar: 2 });
+    expect(selectionStore.getState().selectedTrackId).toBe(strings);
+
+    undo();
+    expect(projectStore.getState().project).toBe(before);
+  });
+
+  it('leaves everything alone when the drop would touch another block', () => {
+    showSong();
+    newPhraseAt(trackId(), 6);
+    const before = projectStore.getState().project;
+    expect(moveClipTo(ownClip().id, trackId(), 4)).toBe(false);
+    expect(projectStore.getState().project).toBe(before);
+  });
+
+  it('sets a phrase\'s length from an edge drag, never below one bar', () => {
+    showSong();
+    const id = ownClip().id;
+    const length = () => phraseById(projectStore.getState().project!.phrases, ownClip().phraseId)!.bars.length;
+    setClipLength(id, 6);
+    expect(length()).toBe(6);
+    setClipLength(id, 0);
+    expect(length()).toBe(1);
+    expect(clips().find(c => c.id === id)).toBeDefined();
+  });
+
+  it('draws a section and moves it, each as one undo step', () => {
+    showSong();
+    const id = newSectionAt(0, 8)!;
+    const section = () => projectStore.getState().project!.sections!.find(s => s.id === id)!;
+    expect(section()).toMatchObject({ startBeat: 0, endBeat: 8 });
+
+    const before = projectStore.getState().project;
+    setSectionSpan(id, 4, 16);
+    expect(section()).toMatchObject({ startBeat: 4, endBeat: 16 });
+    undo();
+    expect(projectStore.getState().project).toBe(before);
   });
 });

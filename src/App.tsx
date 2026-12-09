@@ -44,32 +44,15 @@ import { editorStore } from '@/store/editorStore';
 import { songTimeToBeat } from '@/engine/scheduler';
 import {
   barContent,
-  getBarIndexAtBeat,
+  barRangeLabel,
   getTotalBeats,
   MIN_SEGMENT_BEATS,
 } from '@/engine/timeline';
 import { projectScale } from '@/engine/scales';
-import type { Bar, ChordSegment, Project, TimeSignature } from '@/types/music';
+import type { ChordSegment, Project } from '@/types/music';
 import { PIANO_KEYS_WIDTH } from '@/utils/constants';
 import { isMobile } from '@/engine/platform';
 import { MobileShell } from '@/components/mobile/MobileShell';
-
-/**
- * The bars a play range covers, as "2–4" or just "2" for a range inside one bar.
- *
- * The end is nudged back before being resolved so a range ending exactly on a bar
- * line does not claim the bar it stops at the door of.
- */
-function barRangeLabel(
-  bars: Bar[],
-  projectTs: TimeSignature,
-  loopStart: number,
-  loopEnd: number
-): string {
-  const first = getBarIndexAtBeat(bars, projectTs, loopStart) + 1;
-  const last = getBarIndexAtBeat(bars, projectTs, Math.max(loopStart, loopEnd - MIN_SEGMENT_BEATS)) + 1;
-  return first === last ? `${first}` : `${first}–${last}`;
-}
 
 function App() {
   /** Whether the machine settings are open. Owned here, like every other dialog. */

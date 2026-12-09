@@ -210,3 +210,56 @@ export function noteAtTap(
   }
   return best;
 }
+
+/** One bar as the phone's rulers draw it: where it starts and how long it is, in beats. */
+export interface RulerBar {
+  start: number;
+  beats: number;
+}
+
+/** A run of whole bars, by index, both ends included. */
+export interface BarSpan {
+  first: number;
+  last: number;
+}
+
+/**
+ * Where a tap on a ruler leaves the repeat.
+ *
+ * Built for a finger rather than a drag, which would fight the roll's native scroll:
+ * a first tap repeats the bar it landed on, a tap outside the range stretches the
+ * range out to it, and a tap inside clears it. Two taps make any range, and one more
+ * takes it away.
+ */
+export function nextLoopBars(current: BarSpan | null, tapped: number): BarSpan | null {
+  if (!current) return { first: tapped, last: tapped };
+  if (tapped >= current.first && tapped <= current.last) return null;
+  return { first: Math.min(current.first, tapped), last: Math.max(current.last, tapped) };
+}
+
+/** The bar a beat falls in — the one it opens when it sits on a bar line — or -1 past the end. */
+export function rulerBarAt(bars: RulerBar[], beat: number): number {
+  return bars.findIndex(bar => beat >= bar.start && beat < bar.start + bar.beats);
+}
+
+/** A run of bars as the beats it covers, end exclusive. */
+export function barSpanBeats(bars: RulerBar[], span: BarSpan): { start: number; end: number } | null {
+  const first = bars[span.first];
+  const last = bars[span.last];
+  if (!first || !last) return null;
+  return { start: first.start, end: last.start + last.beats };
+}
+
+/**
+ * The bars a beat range touches, or null when it touches none.
+ *
+ * The end is read just inside the range, so one that stops on a bar line does not
+ * claim the bar it stops at.
+ */
+export function beatsToBarSpan(bars: RulerBar[], start: number, end: number): BarSpan | null {
+  if (bars.length === 0 || end <= start) return null;
+  const first = rulerBarAt(bars, start);
+  if (first < 0) return null;
+  const lastFound = rulerBarAt(bars, end - 1e-6);
+  return { first, last: lastFound < 0 ? bars.length - 1 : lastFound };
+}

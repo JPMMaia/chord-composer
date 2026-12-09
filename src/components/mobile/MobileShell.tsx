@@ -10,12 +10,15 @@ import { auditionSegment } from '@/engine/audition';
 import { projectScale, segmentScale } from '@/engine/scales';
 import { getBarBeats, getBarStartBeat, laneOf, trackLaneCount } from '@/engine/timeline';
 import {
+  barSpanBeats,
+  beatsToBarSpan,
   blockPitches,
   blockRootPitch,
   degreePitch,
   laneCountOf,
   laneRow,
   melodyRowPitches,
+  nextLoopBars,
   padCount,
   placedSegments,
   rowEnd,
@@ -25,7 +28,8 @@ import {
 import type { InstrumentPool } from '@/engine/instrumentPool';
 import type { ChordSegment } from '@/types/music';
 import { trackColorAt } from '@/utils/constants';
-import { addLane, melodyNote, openTrackPhrase, removeLane, repitchNote, writeNote } from './mobileActions';
+import { addLane, editClip, melodyNote, openTrackPhrase, removeLane, repitchNote, showSong, writeNote } from './mobileActions';
+import { MobileArrangement } from './MobileArrangement';
 import { BlockOptions } from './BlockOptions';
 import { MobileTimeline, type RulerBar } from './MobileTimeline';
 import { MobileInputStrip } from './MobileInputStrip';
@@ -44,13 +48,16 @@ interface MobileShellProps {
   onPlay: () => void;
   onPause: () => void;
   onStop: () => void;
-  /** The playhead in the open phrase's own beats. */
+  /** The playhead: in the open phrase's own beats, or in song beats on the song screen. */
   playheadBeat: number;
   ensureAudio: () => Promise<InstrumentPool>;
 }
 
 /** The block selected on the roll, by id. */
 type Selection = { id: string } | null;
+
+/** What fills the screen: one instrument's phrase, or the whole song as rows of phrases. */
+type Screen = 'phrase' | 'song';
 
 const STEP_LABELS: Record<number, string> = { 0.5: '⅛', 1: '¼', 2: '½', 4: '1' };
 const PIXELS_PER_BEAT = 42;
@@ -84,6 +91,8 @@ export function MobileShell({
   const selectedTrackId = selectionStore(s => s.selectedTrackId);
   const scale = editorStore(s => s.paletteScale);
   const setPaletteScale = editorStore(s => s.setPaletteScale);
+  const phraseLoop = editorStore(s => s.phraseLoop);
+  const setPhraseLoop = editorStore(s => s.setPhraseLoop);
   const undoRedo = useUndoRedoState();
   const fileIO = useFileIOState();
   // On the phone app every project is a file in its library, saved as it changes; in
@@ -102,6 +111,7 @@ export function MobileShell({
   const [padOctave, setPadOctave] = useState(4);
   const [menu, setMenu] = useState<OpenMenu>(null);
   const [menuError, setMenuError] = useState<string | null>(null);
+  const [screen, setScreen] = useState<Screen>('phrase');
 
   // The phone always has a phrase open: the selected instrument's own.
   const track = project?.tracks.find(t => t.id === selectedTrackId) ?? project?.tracks[0] ?? null;
@@ -111,13 +121,21 @@ export function MobileShell({
     setLane(0);
     setConfirmRemove(null);
   }, [trackId]);
+  // Only on the phrase screen: the song screen closes the phrase on purpose, so that
+  // Play plays the song, and reopening one here would take that straight back.
   useEffect(() => {
-    if (!trackId) return;
+    if (!trackId || screen !== 'phrase') return;
     const state = projectStore.getState();
     const clipTrack = state.project?.clips.find(c => c.id === state.editingClipId)?.trackId;
     if (state.editingPhraseId && clipTrack === trackId) return;
     openTrackPhrase(trackId);
-  }, [trackId, editingPhraseId]);
+  }, [trackId, editingPhraseId, screen]);
+
+  // A project opened while the song is showing opens on its song too.
+  const projectId = project?.id;
+  useEffect(() => {
+    if (screen === 'song') showSong();
+  }, [projectId, screen]);
 
   const phrase = project && editingPhraseId ? phraseById(project.phrases, editingPhraseId) : null;
   const ts = project?.timeSignature ?? DEFAULT_TS;
@@ -137,6 +155,9 @@ export function MobileShell({
         : [],
     [phrase, ts]
   );
+
+  // The repeat, as the bars it covers: what the ruler taps read and write.
+  const loopSpan = phraseLoop ? beatsToBarSpan(bars, phraseLoop.start, phraseLoop.end) : null;
 
   const selected = selection ? (placed.find(p => p.segment.id === selection.id) ?? null) : null;
   const cursorBeat = cursor ?? rowEnd(laneBlocks);
@@ -227,6 +248,28 @@ export function MobileShell({
     else setConfirmRemove({ lane: activeLane, count: laneBlocks.length });
   };
 
+  /** Tap a bar number: repeat that bar, stretch the repeat out to it, or clear it. */
+  const handleRulerTap = (barIndex: number) => {
+    const next = nextLoopBars(loopSpan, barIndex);
+    const beats = next ? barSpanBeats(bars, next) : null;
+    setPhraseLoop(beats?.start ?? null, beats?.end ?? null);
+  };
+
+  const goToScreen = (next: Screen) => {
+    setSelection(null);
+    setCursor(null);
+    setConfirmRemove(null);
+    if (next === 'song') showSong();
+    setScreen(next);
+  };
+
+  /** Open one block of the song in the phrase editor. */
+  const handleEditClip = (clipId: string) => {
+    setSelection(null);
+    setCursor(null);
+    if (editClip(clipId)) setScreen('phrase');
+  };
+
   const nextNoteStart = selected
     ? (laneRow(placed, laneOf(selected.segment)).find(p => p.start > selected.start)?.start ?? null)
     : null;
@@ -262,16 +305,43 @@ export function MobileShell({
           <div className="text-[15px] font-bold truncate">{library ? project.name : (fileIO.currentFileName ?? project.name)}</div>
           <div className={`text-[11px] ${statusColour}`}>{status}</div>
         </div>
-        <button
-          type="button"
-          className="h-11 shrink-0 rounded-xl bg-slate-800 px-3 flex items-center gap-1.5 text-sm font-semibold active:bg-slate-700"
-          aria-label="Choose instrument"
-          onClick={() => setMenu('tracks')}
-        >
-          <span className="w-2.5 h-2.5 rounded-full" style={{ background: color }} />
-          <span className="max-w-24 truncate">{track.name}</span>
-          <Icon name="chevron" className="text-slate-400" />
-        </button>
+        <div role="group" aria-label="Screen" className="h-11 shrink-0 flex rounded-xl bg-slate-800 p-1 gap-1">
+          {(['song', 'phrase'] as const).map(option => (
+            <button
+              key={option}
+              type="button"
+              aria-pressed={screen === option}
+              onClick={() => screen !== option && goToScreen(option)}
+              className={`px-3 rounded-lg text-sm font-semibold ${screen === option ? 'bg-indigo-600 text-white' : 'text-slate-300'}`}
+            >
+              {option === 'song' ? 'Song' : 'Phrase'}
+            </button>
+          ))}
+        </div>
+        {screen === 'phrase' && (
+          <button
+            type="button"
+            className="h-11 min-w-0 shrink rounded-xl bg-slate-800 px-3 flex items-center gap-1.5 text-sm font-semibold active:bg-slate-700"
+            aria-label="Choose instrument"
+            onClick={() => setMenu('tracks')}
+          >
+            <span className="w-2.5 h-2.5 shrink-0 rounded-full" style={{ background: color }} />
+            <span className="min-w-0 flex flex-col items-start leading-tight">
+              <span className="max-w-24 truncate">{track.name}</span>
+              {phrase && <span className="max-w-24 truncate text-[11px] font-normal text-slate-400">{phrase.name}</span>}
+            </span>
+            <Icon name="chevron" className="shrink-0 text-slate-400" />
+          </button>
+        )}
+        {screen === 'phrase' && loopSpan && (
+          <span className="h-11 shrink-0 rounded-xl bg-amber-500/20 border border-amber-500/60 px-2.5 flex items-center gap-1.5 text-sm font-semibold text-amber-100" data-testid="phrase-loop">
+            <Icon name="repeat" size={16} />
+            {loopSpan.first === loopSpan.last ? `Bar ${loopSpan.first + 1}` : `Bars ${loopSpan.first + 1}–${loopSpan.last + 1}`}
+            <button type="button" aria-label="Repeat whole phrase" className="-mr-1 p-1 text-amber-200" onClick={() => setPhraseLoop(null, null)}>
+              <Icon name="close" size={16} />
+            </button>
+          </span>
+        )}
         <div className="flex-1" />
         <button
           type="button"
@@ -361,58 +431,66 @@ export function MobileShell({
         </div>
       )}
 
-      <div className="relative flex-1 min-h-0 flex">
-        <MobileTimeline
-          bars={bars}
-          blocks={placed}
-          activeLane={activeLane}
-          rowPitches={rowPitches}
-          pitchesOf={pitchesOf}
-          noteColor={color}
-          selectedId={selection?.id ?? null}
-          cursorBeat={selected ? null : cursorBeat}
-          playheadBeat={isPlaying || isPaused ? Math.max(0, playheadBeat) : null}
-          pixelsPerBeat={PIXELS_PER_BEAT}
-          // Under the block toolbar, so a chord's top notes stay in sight while it is edited.
-          topInset={selected ? 48 : 0}
-          onTap={handleTap}
-        />
+      {screen === 'song' ? (
+        <MobileArrangement playheadBeat={isPlaying || isPaused ? Math.max(0, playheadBeat) : null} onEdit={handleEditClip} />
+      ) : (
+        <>
+          <div className="relative flex-1 min-h-0 flex">
+            <MobileTimeline
+              bars={bars}
+              blocks={placed}
+              activeLane={activeLane}
+              rowPitches={rowPitches}
+              pitchesOf={pitchesOf}
+              noteColor={color}
+              selectedId={selection?.id ?? null}
+              cursorBeat={selected ? null : cursorBeat}
+              playheadBeat={isPlaying || isPaused ? Math.max(0, playheadBeat) : null}
+              pixelsPerBeat={PIXELS_PER_BEAT}
+              // Under the block toolbar, so a chord's top notes stay in sight while it is edited.
+              topInset={selected ? 48 : 0}
+              onTap={handleTap}
+              loopBeats={phraseLoop}
+              onRulerTap={handleRulerTap}
+            />
 
-        {selected && (
-          <BlockOptions
-            key={selected.segment.id}
-            trackId={trackId}
-            target={selected}
-            scale={scale}
-            bpm={project.bpm}
-            nextStart={nextNoteStart}
-            onDone={() => setSelection(null)}
+            {selected && (
+              <BlockOptions
+                key={selected.segment.id}
+                trackId={trackId}
+                target={selected}
+                scale={scale}
+                bpm={project.bpm}
+                nextStart={nextNoteStart}
+                onDone={() => setSelection(null)}
+              />
+            )}
+          </div>
+
+          <MobileInputStrip
+            lane={activeLane}
+            laneCount={laneCount}
+            onLane={switchLane}
+            onAddLane={() => {
+              const added = addLane(trackId);
+              if (added !== null) switchLane(added);
+            }}
+            onRemoveLane={handleRemoveLane}
+            laneColor={color}
+            pads={pads}
+            onPad={handlePad}
+            onRest={() => {
+              setSelection(null);
+              setCursor(cursorBeat + step);
+            }}
+            onOctave={direction => setPadOctave(o => Math.min(7, Math.max(1, o + direction)))}
+            stepLabel={STEP_LABELS[step] ?? String(step)}
+            onCycleStep={() => setStep(s => STEP_LENGTHS[(STEP_LENGTHS.indexOf(s as (typeof STEP_LENGTHS)[number]) + 1) % STEP_LENGTHS.length])}
+            listen={listen}
+            onToggleListen={() => setListen(l => !l)}
           />
-        )}
-      </div>
-
-      <MobileInputStrip
-        lane={activeLane}
-        laneCount={laneCount}
-        onLane={switchLane}
-        onAddLane={() => {
-          const added = addLane(trackId);
-          if (added !== null) switchLane(added);
-        }}
-        onRemoveLane={handleRemoveLane}
-        laneColor={color}
-        pads={pads}
-        onPad={handlePad}
-        onRest={() => {
-          setSelection(null);
-          setCursor(cursorBeat + step);
-        }}
-        onOctave={direction => setPadOctave(o => Math.min(7, Math.max(1, o + direction)))}
-        stepLabel={STEP_LABELS[step] ?? String(step)}
-        onCycleStep={() => setStep(s => STEP_LENGTHS[(STEP_LENGTHS.indexOf(s as (typeof STEP_LENGTHS)[number]) + 1) % STEP_LENGTHS.length])}
-        listen={listen}
-        onToggleListen={() => setListen(l => !l)}
-      />
+        </>
+      )}
 
       {menu === 'tracks' && (
         <MobileTrackDrawer

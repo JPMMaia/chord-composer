@@ -11,7 +11,8 @@
  */
 import { projectStore } from '@/store/projectStore';
 import { selectionStore } from '@/store/selectionStore';
-import { phraseById } from '@/engine/phrases';
+import { canPlaceClip, clipEndBar, freeBarAfter, phraseById } from '@/engine/phrases';
+import { canNudge, freeRunAt } from '@/engine/mobileArrange';
 import { nameSegment } from '@/engine/palette';
 import {
   alterSegment,
@@ -368,4 +369,131 @@ export function removeLane(trackId: string, lane: number): void {
     }
     projectStore.getState().setTrackLaneCount(trackId, count - 1);
   });
+}
+
+// ── The song screen ─────────────────────────────────────────────────────────────
+
+/**
+ * Show the song: close the open phrase, so Play plays the arrangement under the
+ * song's own range and repeat instead of auditioning one placement.
+ */
+export function showSong(): void {
+  const store = projectStore.getState();
+  if (store.editingPhraseId) store.closePhrase();
+}
+
+/**
+ * Open one placement in the phrase editor — this block, not the instrument's first.
+ *
+ * @returns Whether it opened.
+ */
+export function editClip(clipId: string): boolean {
+  const store = projectStore.getState();
+  if (!store.project?.clips.some(c => c.id === clipId)) return false;
+  store.openClip(clipId);
+  return projectStore.getState().editingClipId === clipId;
+}
+
+/**
+ * Start a new phrase on an empty stretch of a row: four bars, or as many as fit
+ * before the next block.
+ *
+ * @returns The new block's id, or null when the bar is taken.
+ */
+export function newPhraseAt(trackId: string, bar: number): string | null {
+  const { project, addPhraseClip } = projectStore.getState();
+  if (!project) return null;
+  const length = freeRunAt(project.clips, project.phrases, trackId, bar);
+  if (length <= 0) return null;
+  return addPhraseClip(trackId, bar, length);
+}
+
+/** Place a phrase from the library on a row — a linked placement of the same music. */
+export function placePhraseAt(phraseId: string, trackId: string, bar: number): string | null {
+  return projectStore.getState().placePhrase(phraseId, trackId, bar);
+}
+
+/**
+ * Play a block again, right after itself — or at the first bar past it with room.
+ *
+ * @param linked - Share the music, so an edit to either reaches both; otherwise the
+ *   copy gets a phrase of its own.
+ * @returns The new block's id, or null.
+ */
+export function repeatClip(clipId: string, linked: boolean): string | null {
+  const store = projectStore.getState();
+  const project = store.project;
+  const clip = project?.clips.find(c => c.id === clipId);
+  if (!project || !clip) return null;
+  const at = freeBarAfter(project.clips, project.phrases, clip);
+  return linked ? store.linkClip(clipId, clip.trackId, at) : store.duplicateClip(clipId, clip.trackId, at);
+}
+
+/** Slide a block along its row by whole bars; refused when it would touch another. */
+export function nudgeClip(clipId: string, delta: number): void {
+  const store = projectStore.getState();
+  const project = store.project;
+  const clip = project?.clips.find(c => c.id === clipId);
+  if (!project || !clip || !canNudge(project.clips, project.phrases, clip, delta)) return;
+  store.moveClip(clipId, clip.trackId, clip.startBar + delta);
+}
+
+/**
+ * Lengthen or shorten a block's phrase by whole bars — every placement of it, since
+ * they share the music. Never below one bar. A neighbour in the way is pushed along.
+ */
+export function resizeClip(clipId: string, delta: number): void {
+  const store = projectStore.getState();
+  const project = store.project;
+  const clip = project?.clips.find(c => c.id === clipId);
+  if (!project || !clip) return;
+  const length = clipEndBar(clip, project.phrases) - clip.startBar;
+  const next = Math.max(1, length + delta);
+  if (next !== length) store.setPhraseLength(clip.phraseId, next);
+}
+
+/**
+ * Put a block down where a drag left it, on any row: one undo step, or nothing at all
+ * when it would touch another block.
+ *
+ * @returns Whether it moved.
+ */
+export function moveClipTo(clipId: string, trackId: string, startBar: number): boolean {
+  const store = projectStore.getState();
+  const project = store.project;
+  const clip = project?.clips.find(c => c.id === clipId);
+  if (!project || !clip) return false;
+  if (clip.trackId === trackId && clip.startBar === startBar) return false;
+  if (!canPlaceClip(project.clips, project.phrases, { ...clip, trackId, startBar })) return false;
+  store.moveClip(clipId, trackId, startBar);
+  selectionStore.getState().selectTrack(trackId);
+  return true;
+}
+
+/** Give a block's phrase a length in bars, as one undo step. Never below one bar. */
+export function setClipLength(clipId: string, bars: number): void {
+  const store = projectStore.getState();
+  const project = store.project;
+  const clip = project?.clips.find(c => c.id === clipId);
+  if (!project || !clip) return;
+  const length = clipEndBar(clip, project.phrases) - clip.startBar;
+  const next = Math.max(1, Math.round(bars));
+  if (next !== length) store.setPhraseLength(clip.phraseId, next);
+}
+
+/**
+ * Label a stretch of the song, as one undo step.
+ *
+ * @returns The new section's id, or null when nothing was added.
+ */
+export function newSectionAt(startBeat: number, endBeat: number): string | null {
+  return projectStore.getState().addSection(startBeat, endBeat);
+}
+
+/** Move or resize a section, as one undo step; a range it already has changes nothing. */
+export function setSectionSpan(sectionId: string, startBeat: number, endBeat: number): void {
+  const store = projectStore.getState();
+  const section = store.project?.sections?.find(s => s.id === sectionId);
+  if (!section || (section.startBeat === startBeat && section.endBeat === endBeat)) return;
+  store.setSectionRange(sectionId, startBeat, endBeat);
 }

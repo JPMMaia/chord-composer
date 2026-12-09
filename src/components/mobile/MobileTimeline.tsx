@@ -1,13 +1,9 @@
 import { useEffect, useRef, type MouseEvent as ReactMouseEvent } from 'react';
-import { noteAtTap, type PlacedSegment } from '@/engine/mobileEdit';
+import { noteAtTap, rulerBarAt, type PlacedSegment, type RulerBar } from '@/engine/mobileEdit';
 import { laneOf } from '@/engine/timeline';
 import type { ChordSegment } from '@/types/music';
 
-/** One bar of the ruler: where it starts and how long it is, in beats. */
-export interface RulerBar {
-  start: number;
-  beats: number;
-}
+export type { RulerBar };
 
 interface MobileTimelineProps {
   bars: RulerBar[];
@@ -30,9 +26,14 @@ interface MobileTimelineProps {
   topInset?: number;
   /** A tap on the roll: the block it picked, or null and the beat it landed on. */
   onTap: (block: PlacedSegment | null, beat: number) => void;
+  /** The stretch Play repeats, in phrase beats, or null for the whole phrase. */
+  loopBeats?: { start: number; end: number } | null;
+  /** A tap on a bar number, by bar index. */
+  onRulerTap?: (barIndex: number) => void;
 }
 
-const RULER_PX = 24;
+/** Tall enough for a fingertip: the ruler is where a repeat is set. */
+const RULER_PX = 32;
 /** Room past the last bar, so the cursor at the end is not against the edge. */
 const TAIL_PX = 96;
 /** How far, in px, a tap may be from a note and still pick it: a fingertip. */
@@ -59,6 +60,8 @@ export function MobileTimeline({
   pixelsPerBeat,
   topInset = 0,
   onTap,
+  loopBeats = null,
+  onRulerTap,
 }: MobileTimelineProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const totalBeats = bars.reduce((sum, bar) => sum + bar.beats, 0);
@@ -106,11 +109,29 @@ export function MobileTimeline({
     <div className="flex flex-1 min-h-0 bg-slate-950 rounded-2xl overflow-hidden">
       <div ref={scrollRef} className="flex-1 min-w-0 overflow-x-auto overflow-y-hidden">
         <div className="relative h-full flex flex-col" style={{ width }}>
-          <div className="flex font-mono text-[11px] text-slate-400" style={{ height: RULER_PX }}>
+          <div
+            className="relative flex font-mono text-[12px] text-slate-400"
+            style={{ height: RULER_PX }}
+            data-testid="ruler"
+            onClick={e => {
+              const rect = e.currentTarget.getBoundingClientRect();
+              const index = rulerBarAt(bars, (e.clientX - rect.left) / pixelsPerBeat);
+              if (index >= 0) onRulerTap?.(index);
+            }}
+          >
+            {loopBeats && (
+              <div
+                data-testid="ruler-loop"
+                className="absolute top-1 bottom-1 rounded-md bg-amber-400/30 border border-amber-400/70 pointer-events-none"
+                style={{ left: loopBeats.start * pixelsPerBeat, width: (loopBeats.end - loopBeats.start) * pixelsPerBeat }}
+              />
+            )}
             {bars.map((bar, index) => (
               <div
                 key={index}
-                className="shrink-0 box-border px-2 pt-1 border-l border-slate-700"
+                className={`relative shrink-0 box-border px-2 flex items-center border-l border-slate-700 ${
+                  loopBeats && bar.start >= loopBeats.start && bar.start < loopBeats.end ? 'text-amber-200 font-bold' : ''
+                }`}
                 style={{ width: bar.beats * pixelsPerBeat }}
               >
                 {index + 1}
@@ -183,6 +204,12 @@ export function MobileTimeline({
                 return drawn;
               })}
             </div>
+            {loopBeats && (
+              <div
+                className="absolute top-0 bottom-0 bg-amber-400/5 border-x border-amber-400/40 pointer-events-none"
+                style={{ left: loopBeats.start * pixelsPerBeat, width: (loopBeats.end - loopBeats.start) * pixelsPerBeat }}
+              />
+            )}
             {cursorBeat !== null && (
               <div
                 className="absolute top-0 bottom-0 w-0.5 bg-indigo-300 pointer-events-none"

@@ -1,17 +1,21 @@
 import { describe, it, expect } from 'vitest';
 import {
+  barSpanBeats,
   barsNeededFor,
+  beatsToBarSpan,
   blockPitches,
   blockRootPitch,
   degreePitch,
   laneCountOf,
   laneRow,
   melodyRowPitches,
+  nextLoopBars,
   noteAtTap,
   noteToStack,
   padCount,
   placedSegments,
   rowEnd,
+  rulerBarAt,
 } from '@/engine/mobileEdit';
 import { createPhrase, PHRASE_TRACK_KEY } from '@/engine/phrases';
 import type { ChordSegment, Phrase, Scale } from '@/types/music';
@@ -171,5 +175,48 @@ describe('harmonised notes', () => {
     const pitchesOf = (s: ChordSegment) => blockPitches(s, C_MAJOR);
     // G4 sits on row 3; the stack's root E4 is two rows below, out of a one-row reach.
     expect(noteAtTap(laneRow(placed, 1), rowOf, 0.5, 3.5, 1, pitchesOf)?.segment.id).toBe('e');
+  });
+});
+
+describe('repeating bars from the ruler', () => {
+  // A 4/4 bar, a 3/4 bar, then two more 4/4 bars.
+  const bars = [
+    { start: 0, beats: 4 },
+    { start: 4, beats: 3 },
+    { start: 7, beats: 4 },
+    { start: 11, beats: 4 },
+  ];
+
+  it('repeats the bar a first tap lands on', () => {
+    expect(nextLoopBars(null, 2)).toEqual({ first: 2, last: 2 });
+  });
+
+  it('stretches the repeat out to a tap on either side of it', () => {
+    expect(nextLoopBars({ first: 1, last: 1 }, 3)).toEqual({ first: 1, last: 3 });
+    expect(nextLoopBars({ first: 2, last: 3 }, 0)).toEqual({ first: 0, last: 3 });
+  });
+
+  it('clears the repeat on a tap inside it', () => {
+    expect(nextLoopBars({ first: 1, last: 3 }, 2)).toBeNull();
+    expect(nextLoopBars({ first: 1, last: 1 }, 1)).toBeNull();
+  });
+
+  it('finds the bar under a beat, a bar line belonging to the bar it opens', () => {
+    expect(rulerBarAt(bars, 0)).toBe(0);
+    expect(rulerBarAt(bars, 4)).toBe(1);
+    expect(rulerBarAt(bars, 6.9)).toBe(1);
+    expect(rulerBarAt(bars, 15)).toBe(-1);
+  });
+
+  it('turns bars into beats and back, through a change of metre', () => {
+    const beats = barSpanBeats(bars, { first: 1, last: 2 });
+    expect(beats).toEqual({ start: 4, end: 11 });
+    expect(beatsToBarSpan(bars, beats!.start, beats!.end)).toEqual({ first: 1, last: 2 });
+  });
+
+  it('reads a range drawn off the bar lines as every bar it touches', () => {
+    expect(beatsToBarSpan(bars, 5, 8)).toEqual({ first: 1, last: 2 });
+    expect(beatsToBarSpan(bars, 3, 3)).toBeNull();
+    expect(barSpanBeats(bars, { first: 2, last: 9 })).toBeNull();
   });
 });

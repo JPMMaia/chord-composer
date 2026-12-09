@@ -744,6 +744,23 @@ export function getBarIndexAtBeat(
   return Math.max(0, bars.length - 1);
 }
 
+/**
+ * The bars a play range covers, as "2–4" or just "2" for a range inside one bar.
+ *
+ * The end is nudged back before being resolved so a range ending exactly on a bar
+ * line does not claim the bar it stops at the door of.
+ */
+export function barRangeLabel(
+  bars: Bar[],
+  projectTs: TimeSignature,
+  loopStart: number,
+  loopEnd: number
+): string {
+  const first = getBarIndexAtBeat(bars, projectTs, loopStart) + 1;
+  const last = getBarIndexAtBeat(bars, projectTs, Math.max(loopStart, loopEnd - MIN_SEGMENT_BEATS)) + 1;
+  return first === last ? `${first}` : `${first}–${last}`;
+}
+
 /** A position on the timeline, as the bar holding it and the offset within that bar. */
 export interface BeatPosition {
   barIndex: number;

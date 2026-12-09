@@ -9,7 +9,7 @@ import type {
 } from '@/types/music';
 import { generateId } from '@/utils/id';
 import type { SeventhColour, TriadColour } from '@/engine/chords';
-import { MAX_CHORD_TONE } from '@/types/music';
+import { MAX_CHORD_TONE, MAX_TONE_INDEX } from '@/types/music';
 import {
   CHORD_INTERVALS,
   getDiatonicChords,
@@ -439,7 +439,8 @@ export const MAX_STACK_SIZE = MAX_CHORD_TONE + 1;
  * - the **name**, which now carries the size.
  */
 function restack(segment: ChordSegment, scale: Scale, tones: number[]): ChordSegment {
-  const size = tones.some(t => t >= 3) ? 4 : 3;
+  // The added fourth reaches no seventh; only the stacked 7th and 9th need one.
+  const size = tones.some(t => t >= 3 && t <= MAX_CHORD_TONE) ? 4 : 3;
   const derived = diatonicChordAt(scale, degreeOfSegment(segment, scale), size)?.quality;
   const quality = segment.qualityPinned ? segment.quality : (derived ?? segment.quality);
 
@@ -491,7 +492,7 @@ export function withToggledTone(
   tone: number
 ): ChordSegment {
   if (!isChordSegment(segment)) return segment;
-  if (!Number.isInteger(tone) || tone <= 0 || tone > MAX_CHORD_TONE) return segment;
+  if (!Number.isInteger(tone) || tone <= 0 || tone > MAX_TONE_INDEX) return segment;
 
   const tones = segmentTones(segment, scale);
   const next = tones.includes(tone) ? tones.filter(t => t !== tone) : [...tones, tone].sort((a, b) => a - b);

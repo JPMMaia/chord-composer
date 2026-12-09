@@ -19,7 +19,7 @@ import type {
   TrackContent,
   TrackGroup,
 } from '@/types/music';
-import { MAX_CHORD_TONE } from '@/types/music';
+import { MAX_TONE_INDEX } from '@/types/music';
 import { CHORD_INTERVALS, readStackTones } from '@/engine/chords';
 import { barChords, barContent, getTotalBeats, isValidTimeSignature } from '@/engine/timeline';
 import {
@@ -1413,12 +1413,12 @@ export function validateProject(project: Project): ValidationResult {
         if (c.lane !== undefined && (!Number.isInteger(c.lane) || c.lane < 0)) {
           errors.push(`Phrase "${phrase.name}" bar ${i}, chord ${j}: invalid lane "${c.lane}".`);
         }
-        // A stack names chord tones, so anything outside 0..MAX_CHORD_TONE names
+        // A stack names chord tones, so anything outside 0..MAX_TONE_INDEX names
         // none of them. Absent is every tone of the quality and always fine.
         if (
           c.tones !== undefined &&
           (c.tones.length === 0 ||
-            !c.tones.every(t => Number.isInteger(t) && t >= 0 && t <= MAX_CHORD_TONE))
+            !c.tones.every(t => Number.isInteger(t) && t >= 0 && t <= MAX_TONE_INDEX))
         ) {
           errors.push(
             `Phrase "${phrase.name}" bar ${i}, chord ${j}: invalid tones "${c.tones}".`

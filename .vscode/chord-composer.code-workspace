@@ -6,10 +6,18 @@
     "tasks": [
       {
         "label": "Android: Pair device (wireless, once per PC)",
-        "detail": "Only for a phone this PC has never paired with. Phone: Wireless debugging → Pair device with pairing code. After that adb finds the phone by itself (mDNS); there is no connect step.",
+        "detail": "Only for a phone this PC has never paired with. Phone: Wireless debugging → Pair device with pairing code. After that adb usually finds the phone by itself (mDNS); if not, run 'Android: Connect device'.",
         "type": "process",
         "command": "${env:ANDROID_HOME}\\platform-tools\\adb.exe",
         "args": ["pair", "${input:pairAddress}", "${input:pairCode}"],
+        "problemMatcher": []
+      },
+      {
+        "label": "Android: Connect device (already paired)",
+        "detail": "For a phone already paired that adb did not pick up by itself. Leave the address empty to find the phone on the network, or type the IP:port shown under Wireless debugging.",
+        "type": "process",
+        "command": "pwsh",
+        "args": ["-NoProfile", "-File", "${workspaceFolder}\\scripts\\android.ps1", "connect", "${input:connectAddress}"],
         "problemMatcher": []
       },
       {
@@ -51,6 +59,12 @@
       }
     ],
     "inputs": [
+      {
+        "id": "connectAddress",
+        "type": "promptString",
+        "description": "Phone's IP:port from Wireless debugging (e.g. 192.168.1.20:41234). Leave empty to find it on the network.",
+        "default": ""
+      },
       {
         "id": "pairAddress",
         "type": "promptString",

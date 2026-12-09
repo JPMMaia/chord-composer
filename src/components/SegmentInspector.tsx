@@ -13,7 +13,6 @@ import {
   segmentTones,
   triadColourOf,
 } from '@/engine/chords';
-import type { SeventhColour, TriadColour } from '@/engine/chords';
 import { PALETTE_SIZES, SIZE_LABELS } from '@/engine/palette';
 import { seventhColourOf } from '@/engine/chords';
 import { describePosition, formatNoteValue } from '@/engine/meterDisplay';
@@ -24,91 +23,25 @@ import type {
   ChordSegment,
   Scale,
   SegmentBreak,
-  SpacingPreset,
   TimeSignature,
 } from '@/types/music';
-
-/** Inversion names by index; root position is named so a button can carry it. */
-const INVERSION_NAMES = ['Root', '1st', '2nd', '3rd', '4th'];
-
-/** Chord tone names by index, matching the order a stack builds them in. */
-const TONE_NAMES = ['Root', '3rd', '5th', '7th', '9th'];
-
-/** The triad a chord is coloured by — offered at every size above a single tone. */
-const TRIAD_COLOURS: { value: TriadColour; label: string }[] = [
-  { value: 'major', label: 'Maj' },
-  { value: 'minor', label: 'Min' },
-  { value: 'diminished', label: 'Dim' },
-  { value: 'augmented', label: 'Aug' },
-  { value: 'sus2', label: 'Sus2' },
-  { value: 'sus4', label: 'Sus4' },
-];
-
-/**
- * The seventh's colour. `undefined` is the key's own, which is what every block that
- * has never been touched here has.
- */
-const SEVENTH_COLOURS: { value: SeventhColour | undefined; label: string }[] = [
-  { value: undefined, label: 'Key' },
-  { value: 'major', label: 'Maj' },
-  { value: 'minor', label: 'Min' },
-  { value: 'diminished', label: 'Dim' },
-];
-
-/**
- * Alterations a note may be given, by semitones off its degree.
- *
- * A semitone either way, where a formula file may also name a double accidental: an
- * accidental typed by hand is a leading tone or a borrowed flat, and a control wide
- * enough for 𝄪 mostly offers ways to mistype one.
- */
-const ALTERATIONS = [
-  { value: -1, label: '♭', name: 'Flatten' },
-  { value: 0, label: '♮', name: 'Natural' },
-  { value: 1, label: '♯', name: 'Raise' },
-];
-
-const SPACING_PRESETS: { value: SpacingPreset; label: string }[] = [
-  { value: 'close', label: 'Close' },
-  { value: 'open', label: 'Open' },
-  { value: 'drop2', label: 'Drop 2' },
-  { value: 'drop3', label: 'Drop 3' },
-];
-
-const ARPEGGIO_PATTERNS: { value: ArpeggioPattern; label: string }[] = [
-  { value: 'up', label: 'Up' },
-  { value: 'down', label: 'Down' },
-  { value: 'upDown', label: 'Up-down' },
-  { value: 'asPlayed', label: 'As voiced' },
-];
-
-/**
- * Spreads offered for a strum, as fractions of a beat.
- *
- * Stops well short of the shortest writable note. A wider stagger than this is
- * not a strummed chord any more but an arpeggio — which the Arpeggio mode says
- * better, and which notation software would rightly write as separate notes.
- * At 120bpm these run about 8ms to 31ms, the range of an actual strumming hand.
- */
-const STRUM_SPREADS = [1 / 64, 1 / 32, 1 / 16];
+import {
+  activeSpacing,
+  ALTERATIONS,
+  ARPEGGIO_PATTERNS,
+  describeSpread,
+  INVERSION_NAMES,
+  SEVENTH_COLOURS,
+  SPACING_PRESETS,
+  spreadDenominator,
+  STRUM_SPREADS,
+  TONE_NAMES,
+  TONE_ORDER,
+  TRIAD_COLOURS,
+} from '@/components/segmentOptions';
 
 /** Marks the spread dropdown's escape hatch; never a spread itself. */
 const CUSTOM_SPREAD = 'custom';
-
-/** The denominator a spread is named by: 1/32 of a beat reads as "32". */
-function spreadDenominator(spreadBeats: number): string {
-  return String(Math.round(1 / spreadBeats));
-}
-
-/**
- * A spread named both ways.
- *
- * Stored in beats so it scales with the tempo, but a strum is easier to judge as
- * a physical gesture, so name both.
- */
-function describeSpread(spreadBeats: number, bpm: number): string {
-  return `1/${Math.round(1 / spreadBeats)} beat · ${Math.round((spreadBeats * 60000) / bpm)}ms`;
-}
 
 const FIELD_CLASS =
   'w-full px-2 py-1.5 text-sm bg-gray-700 border border-gray-600 rounded text-gray-200 focus:outline-none focus:border-indigo-500';
@@ -123,18 +56,6 @@ function sharedValue<T>(values: T[]): T | undefined {
   if (values.length === 0) return undefined;
   const [first] = values;
   return values.every(v => v === first) ? first : undefined;
-}
-
-/**
- * The preset button to light, if any.
- *
- * A chord that has been hand-tweaked lights none of them: its offsets no longer
- * describe a preset, and claiming "Close" for a voicing that is plainly spread
- * would be a lie. Only a chord with no offsets at all is genuinely close position.
- */
-function activeSpacing(segment: ChordSegment): SpacingPreset | undefined {
-  if (segment.voicing?.spacing) return segment.voicing.spacing;
-  return segment.voicing?.offsets?.some(o => o !== 0) ? undefined : 'close';
 }
 
 /** A pill in a segmented control. Reuses the panel's `aria-pressed` toggle idiom. */
@@ -303,11 +224,11 @@ export function SegmentInspector() {
               dyad, a ninth with no fifth, a seventh with no third. */}
           <Section label="Tones">
             <div className="flex gap-1" role="group" aria-label="Tones">
-              {TONE_NAMES.map((name, tone) => (
+              {TONE_ORDER.map(tone => (
                 <ToggleButton
                   key={tone}
                   testId={`tone-${tone}`}
-                  label={name}
+                  label={TONE_NAMES[tone]}
                   // Everything is counted from the root: a register, an inversion and
                   // a captured formula all start there.
                   disabled={tone === 0}
@@ -460,7 +381,7 @@ export function SegmentInspector() {
           {perToneControls && (
             <Section label="Voices">
               <div className="space-y-1">
-                {tones.map(tone => (
+                {TONE_ORDER.filter(tone => tones.includes(tone)).map(tone => (
                   <VoiceRow
                     key={tone}
                     tone={tone}
@@ -477,7 +398,7 @@ export function SegmentInspector() {
           {perToneControls && (
             <Section label="Doubling">
               <div className="space-y-1">
-                {tones.map(tone => (
+                {TONE_ORDER.filter(tone => tones.includes(tone)).map(tone => (
                   <div key={tone} className="flex items-center gap-1">
                     <span className="text-xs text-gray-400 w-10">{TONE_NAMES[tone]}</span>
                     {([1, -1] as const).map(octaves => (

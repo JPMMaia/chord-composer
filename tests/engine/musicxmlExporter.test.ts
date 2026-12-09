@@ -108,6 +108,18 @@ describe('musicxmlExporter', () => {
       expect(xml).toContain('<degree-type>add</degree-type>');
     });
 
+    it('writes an added fourth as an added degree 4', () => {
+      const project = createTestProject();
+      const chords = project.bars[0].content[TEST_TRACK_ID].chords;
+      chords[0].tones = [0, 1, 2, 5];
+
+      const xml = projectToMusicXML(project);
+
+      expect(xml).toContain('<degree-value>4</degree-value>');
+      expect(xml).toContain('<degree-type>add</degree-type>');
+      expect(xml).not.toContain('<degree-type>subtract</degree-type>');
+    });
+
     it('writes no degrees at all for a chord that names no stack', () => {
       const xml = projectToMusicXML(createTestProject());
       expect(xml).not.toContain('<degree>');

@@ -176,5 +176,11 @@ describe('a hand-edited stack', () => {
 
   it('passes validation when every tone is one the app can voice', () => {
     expect(validateProject(project([chord({ tones: [0, 2, 4] })])).valid).toBe(true);
+    expect(validateProject(project([chord({ tones: [0, 1, 2, 5] })])).valid).toBe(true);
+  });
+
+  it('keeps the added fourth through a save and a read', () => {
+    expect(roundTrip([chord({ tones: [0, 1, 2, 5] })])[0].tones).toEqual([0, 1, 2, 5]);
+    expect(tamper([chord()], s => { s.tones = [5, 2]; }).tones).toEqual([0, 2, 5]);
   });
 });

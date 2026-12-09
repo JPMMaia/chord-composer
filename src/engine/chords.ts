@@ -1,5 +1,5 @@
 import type { ChordSegment, NoteName, Scale, ChordQuality } from '@/types/music';
-import { MAX_CHORD_TONE } from '@/types/music';
+import { FOURTH_TONE, MAX_CHORD_TONE, MAX_TONE_INDEX } from '@/types/music';
 import { getScalePitches } from './scales';
 
 /** Internal representation of a chord with intervals. */
@@ -26,7 +26,11 @@ export interface ChordInfo {
  * seventh happens to sit.
  */
 export interface ChordTones {
-  /** Sounded tone indices, ascending, always containing 0. 0 root … 4 ninth. */
+  /**
+   * Sounded tone indices, always containing 0: 0 root … 4 ninth, 5 the added fourth.
+   * In *pitch* order, parallel to `intervals` — which for the stacked thirds is index
+   * order, and puts the fourth between the third and the fifth.
+   */
   tones: number[];
   /** Root-position semitone offsets, parallel to `tones`, strictly ascending. */
   intervals: number[];
@@ -421,8 +425,9 @@ export function diatonicChordAt(
  */
 function qualitySize(tones: number[] | undefined): number {
   if (!Array.isArray(tones) || tones.length === 0) return 3;
+  // The added fourth is no third in the stack, and reaches no seventh.
   const highest = tones.reduce(
-    (max, t) => (Number.isFinite(t) ? Math.max(max, Math.trunc(t)) : max),
+    (max, t) => (Number.isFinite(t) && t <= MAX_CHORD_TONE ? Math.max(max, Math.trunc(t)) : max),
     0
   );
   return highest >= 3 ? 4 : 3;
@@ -484,7 +489,7 @@ export function readStackTones(raw: unknown): number[] | undefined {
   for (const value of raw) {
     if (typeof value !== 'number' || !Number.isFinite(value)) continue;
     const tone = Math.trunc(value);
-    if (tone < 0 || tone > MAX_CHORD_TONE) continue;
+    if (tone < 0 || tone > MAX_TONE_INDEX) continue;
     kept.add(tone);
   }
 
@@ -525,13 +530,38 @@ export function segmentChordTones(segment: ChordSegment, scale: Scale): ChordTon
     base[3] ?? stacked?.[3] ?? DEFAULT_SEVENTH[colour],
     stacked?.[4] ?? DEFAULT_NINTH,
   ]);
+  // Outside `ascend`: the fourth sits *inside* the triad, not above the ninth.
+  full[FOURTH_TONE] = fourthInterval(scale, degree);
 
-  return { tones, intervals: tones.map(t => full[t]) };
+  // Pitch order, which only the fourth disturbs: inversions lift the lowest voices,
+  // so the voicing functions need the stack bottom to top. A fourth that lands on a
+  // tone already sounding — a pinned sus4 already has one — adds nothing.
+  const sounding = tones
+    .map(tone => ({ tone, interval: full[tone] }))
+    .sort((a, b) => a.interval - b.interval)
+    .filter((v, i, all) => i === 0 || v.interval !== all[i - 1].interval || v.tone !== FOURTH_TONE);
+
+  return { tones: sounding.map(v => v.tone), intervals: sounding.map(v => v.interval) };
 }
 
-/** Just the tone indices — what the inspector labels its rows with. */
+/** A perfect fourth, for a chord whose degree the key does not name. */
+const DEFAULT_FOURTH = 5;
+
+/**
+ * The fourth above a degree, as the key spells it: three scale steps up, within the
+ * octave — so on the IV of C major it is the B a tritone up, as Lydian would have it.
+ */
+function fourthInterval(scale: Scale, degree: number): number {
+  if (degree < 0) return DEFAULT_FOURTH;
+  const pitches = getScalePitches(scale.root, scale.type);
+  const n = pitches.length;
+  const interval = (((pitches[(degree + 3) % n] - pitches[degree % n]) % 12) + 12) % 12;
+  return interval === 0 ? DEFAULT_FOURTH : interval;
+}
+
+/** Just the tone indices, ascending — what the inspector labels its rows with. */
 export function segmentTones(segment: ChordSegment, scale: Scale): number[] {
-  return segmentChordTones(segment, scale).tones;
+  return [...segmentChordTones(segment, scale).tones].sort((a, b) => a - b);
 }
 
 /**

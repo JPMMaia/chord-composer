@@ -1,3 +1,4 @@
+import { FOURTH_TONE } from '@/types/music';
 import type {
   ChordQuality,
   ChordSegment,
@@ -7,12 +8,14 @@ import type {
 } from '@/types/music';
 import {
   CHORD_INTERVALS,
+  composeQuality,
   diatonicChordAt,
   degreeOfSegment,
   getDiatonicChords,
   getDiatonicSevenths,
   segmentChordTones,
   segmentQuality,
+  seventhColourOf,
   triadColourOf,
 } from '@/engine/chords';
 import { getScalePitches, octaveForDegree } from '@/engine/scales';
@@ -195,7 +198,9 @@ function extendedSymbol(root: NoteName, quality: ChordQuality, seventh: number |
  *
  * Named by the highest tone the stack reaches, with every tone missing below it
  * spelled out: `C` a single tone or a triad, `C5` the power dyad, `C(no5)` a third
- * dyad, `Cmaj7`, `Cmaj9`, `Cmaj9(no5)`.
+ * dyad, `Cmaj7`, `Cmaj9`, `Cmaj9(no5)`. An added fourth is a modifier on that name:
+ * `sus4` when it stands in for a missing third (`Csus4`, `G7sus4`, `Csus4(no5)`),
+ * `add4` beside one (`Cadd4`, `Cmaj7add4`).
  *
  * The size reaching the *numeral* is load-bearing beyond mere labelling:
  * `mergeAdjacentChords` fuses neighbouring blocks that share one, so `I` and `Imaj9`
@@ -206,8 +211,24 @@ export function nameSegment(
   segment: ChordSegment,
   scale: Scale
 ): { chordSymbol: string; romanNumeral: string } {
-  const { tones, intervals } = segmentChordTones(segment, scale);
-  const quality = segmentQuality(segment, scale);
+  const sounding = segmentChordTones(segment, scale);
+  const hasFourth = sounding.tones.includes(FOURTH_TONE);
+  // Named by its stacked thirds, in tone order; the fourth is a modifier on top.
+  const stack = sounding.tones
+    .map((tone, i) => ({ tone, interval: sounding.intervals[i] }))
+    .filter(v => v.tone !== FOURTH_TONE)
+    .sort((a, b) => a.tone - b.tone);
+  const tones = stack.map(v => v.tone);
+  const intervals = stack.map(v => v.interval);
+
+  // A fourth with no third is a suspension, and a suspended chord has no third to be
+  // minor by: Dm7 with its third swapped for a fourth is D7sus4.
+  const sus = hasFourth && !tones.includes(1);
+  const stackQuality = segmentQuality(segment, scale);
+  const quality =
+    sus && triadColourOf(stackQuality) === 'minor'
+      ? composeQuality('major', seventhColourOf(stackQuality))
+      : stackQuality;
   const triad = diatonicChordAt(scale, degreeOfSegment(segment, scale), 3);
 
   const root = segment.root ?? triad?.root ?? 'C';
@@ -219,12 +240,12 @@ export function nameSegment(
   const highest = tones[tones.length - 1] ?? 0;
 
   // The one dyad with a name of its own, and the one everybody reads the same way.
-  if (tones.length === 2 && highest === 2) {
+  if (!hasFourth && tones.length === 2 && highest === 2) {
     return { chordSymbol: `${root}5`, romanNumeral: `${numeral}5` };
   }
 
   // A single tone is just its note; there is no harmony to qualify.
-  if (highest === 0) {
+  if (!hasFourth && highest === 0) {
     return { chordSymbol: root, romanNumeral: numeral };
   }
 
@@ -258,8 +279,15 @@ export function nameSegment(
   // which is present by definition and so never reported missing.
   const levelTop = highest >= 4 ? 4 : highest >= 3 ? 3 : 2;
   const missing = [1, 2, 3]
-    .filter(tone => tone <= levelTop && !tones.includes(tone))
+    // A sus4 names its missing third already.
+    .filter(tone => tone <= levelTop && !tones.includes(tone) && !(sus && tone === 1))
     .map(tone => OMISSION_NAMES[tone]);
+
+  if (hasFourth) {
+    const modifier = sus ? 'sus4' : 'add4';
+    chordSymbol += modifier;
+    romanNumeral += modifier;
+  }
 
   if (missing.length > 0) {
     const suffix = `(${missing.join(',')})`;

@@ -1,5 +1,6 @@
 import { CHORD_INTERVALS } from '@/engine/chords';
 import type { Bar, ChordQuality, ChordSegment, Note, NoteName, Project, TimeSignature } from '@/types/music';
+import { FOURTH_TONE } from '@/types/music';
 import {
   barChords,
   barNotes,
@@ -275,7 +276,7 @@ export function projectToMusicXML(project: Project): string {
  *
  * Root excluded: a chord always sounds it, so it is never added or subtracted.
  */
-const DEGREE_NUMBER: Record<number, number> = { 1: 3, 2: 5, 3: 7, 4: 9 };
+const DEGREE_NUMBER: Record<number, number> = { 1: 3, 2: 5, 3: 7, 4: 9, [FOURTH_TONE]: 4 };
 
 /**
  * Render a chord segment as a `<harmony>` element.
@@ -307,9 +308,10 @@ function renderHarmony(chord: ChordSegment): string[] {
   // quality's own tones, and writes exactly the XML it wrote before stacks existed.
   if (Array.isArray(chord.tones) && chord.tones.length > 0) {
     const named = CHORD_INTERVALS[quality]?.length ?? 3;
-    for (let tone = 1; tone <= 4; tone++) {
+    for (const tone of [1, 2, 3, 4, FOURTH_TONE]) {
       const sounds = chord.tones.includes(tone);
-      const inKind = tone < named;
+      // No kind names the added fourth — sus4 aside, which `kind` already says.
+      const inKind = tone === FOURTH_TONE ? quality === 'sus4' : tone < named;
       if (sounds === inKind) continue;
       lines.push('        <degree>');
       lines.push(`          <degree-value>${DEGREE_NUMBER[tone]}</degree-value>`);

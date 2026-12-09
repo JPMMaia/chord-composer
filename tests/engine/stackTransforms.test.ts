@@ -9,6 +9,9 @@ import {
 } from '@/engine/chordOperations';
 import { retuneSegmentsToScale } from '@/engine/chordOperations';
 import { PHRASE_TRACK_KEY } from '@/engine/phrases';
+import { nameSegment } from '@/engine/palette';
+import { withToggledDoubling } from '@/engine/voicing';
+import { FOURTH_TONE } from '@/types/music';
 import { DEFAULT_TIME_SIGNATURE } from '@/utils/constants';
 import type { Bar, ChordSegment, Scale } from '@/types/music';
 
@@ -126,7 +129,7 @@ describe('withToggledTone', () => {
 
   it('refuses a tone the app cannot voice', () => {
     const segment = chord();
-    expect(withToggledTone(segment, C_MAJOR, 5)).toBe(segment);
+    expect(withToggledTone(segment, C_MAJOR, 6)).toBe(segment);
     expect(withToggledTone(segment, C_MAJOR, -1)).toBe(segment);
   });
 });
@@ -192,5 +195,59 @@ describe('pinning a colour', () => {
     const i = chord({ root: 'A', quality: 'minor', romanNumeral: 'i' });
     expect(withStackSize(i, A_MINOR, 4).quality).toBe('min7');
     expect(withStackSize(i, A_MINOR, 4).chordSymbol).toBe('Am7');
+  });
+});
+
+describe('the added fourth', () => {
+  const named = (segment: ChordSegment, scale: Scale = C_MAJOR) => nameSegment(segment, scale);
+
+  it('sounds between the third and the fifth, and reads as add4', () => {
+    const add4 = withToggledTone(chord(), C_MAJOR, FOURTH_TONE);
+    expect(add4.tones).toEqual([0, 1, 2, FOURTH_TONE]);
+    expect(pitchesOf(add4)).toEqual([60, 64, 65, 67]);
+    expect(named(add4)).toEqual({ chordSymbol: 'Cadd4', romanNumeral: 'Iadd4' });
+    // A fourth is no seventh: the quality stays the triad's.
+    expect(add4.quality).toBe('major');
+  });
+
+  it('reads as sus4 once the third is gone', () => {
+    const sus = withToggledTone(withToggledTone(chord(), C_MAJOR, FOURTH_TONE), C_MAJOR, 1);
+    expect(sus.tones).toEqual([0, 2, FOURTH_TONE]);
+    expect(pitchesOf(sus)).toEqual([60, 65, 67]);
+    expect(sus.chordSymbol).toBe('Csus4');
+  });
+
+  it('names a root and a fourth alone', () => {
+    const dyad = chord({ tones: [0, FOURTH_TONE] });
+    expect(pitchesOf(dyad)).toEqual([60, 65]);
+    expect(named(dyad).chordSymbol).toBe('Csus4(no5)');
+  });
+
+  it('suspends a minor chord as the major it stands in for', () => {
+    const ii = chord({ root: 'D', quality: 'minor', romanNumeral: 'ii', tones: [0, 2, FOURTH_TONE] });
+    expect(pitchesOf(ii)).toEqual([62, 67, 69]);
+    expect(named(ii)).toEqual({ chordSymbol: 'Dsus4', romanNumeral: 'IIsus4' });
+
+    const ii7 = chord({ root: 'D', quality: 'min7', romanNumeral: 'ii', tones: [0, 2, 3, FOURTH_TONE] });
+    expect(named(ii7).chordSymbol).toBe('D7sus4');
+  });
+
+  it("takes the key's fourth: a tritone on IV of a major key", () => {
+    const IV = chord({ root: 'F', romanNumeral: 'IV', tones: [0, 1, 2, FOURTH_TONE] });
+    expect(pitchesOf(IV)).toEqual([65, 69, 71, 72]);
+  });
+
+  it('inverts from the lowest voice, which the fourth is not', () => {
+    const inverted = chord({ tones: [0, 1, 2, FOURTH_TONE], inversion: 1 });
+    expect(pitchesOf(inverted)).toEqual([64, 65, 67, 72]);
+  });
+
+  it('can be doubled an octave up like any other tone', () => {
+    const doubled = withToggledDoubling(chord({ tones: [0, 1, 2, FOURTH_TONE] }), FOURTH_TONE, 1);
+    expect(pitchesOf(doubled)).toEqual([60, 64, 65, 67, 77]);
+  });
+
+  it('adds nothing to a chord already suspended on the fourth', () => {
+    expect(pitchesOf(chord({ quality: 'sus4', tones: [0, 1, 2, FOURTH_TONE] }))).toEqual([60, 65, 67]);
   });
 });

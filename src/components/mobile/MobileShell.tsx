@@ -5,16 +5,16 @@ import { editorStore } from '@/store/editorStore';
 import { useUndoRedoState } from '@/context/undoRedoContext';
 import { useFileIOState } from '@/context/fileIOContext';
 import { phraseById } from '@/engine/phrases';
-import { getPaletteItems, nameSegment, paletteItemToSegment } from '@/engine/palette';
-import { degreeOfSegment, midiToNoteLabel } from '@/engine/chords';
+import { midiToNoteLabel } from '@/engine/chords';
 import { auditionSegment } from '@/engine/audition';
 import { projectScale, segmentScale } from '@/engine/scales';
-import { getBarBeats, getBarStartBeat } from '@/engine/timeline';
+import { getBarBeats, getBarStartBeat, laneOf, trackLaneCount } from '@/engine/timeline';
 import {
-  chordRow,
-  degreeFill,
+  blockPitches,
+  blockRootPitch,
   degreePitch,
-  melodyRow,
+  laneCountOf,
+  laneRow,
   melodyRowPitches,
   padCount,
   placedSegments,
@@ -25,22 +25,10 @@ import {
 import type { InstrumentPool } from '@/engine/instrumentPool';
 import type { ChordSegment } from '@/types/music';
 import { trackColorAt } from '@/utils/constants';
-import {
-  appendChord,
-  deleteChord,
-  deleteNote,
-  duplicateChord,
-  invertChord,
-  melodyNote,
-  openTrackPhrase,
-  replaceChord,
-  repitchNote,
-  resizeNote,
-  shiftChordOctave,
-  writeNote,
-} from './mobileActions';
-import { MobileTimeline, type ChordFace, type RulerBar } from './MobileTimeline';
-import { MobileInputStrip, type InputTab } from './MobileInputStrip';
+import { addLane, melodyNote, openTrackPhrase, removeLane, repitchNote, writeNote } from './mobileActions';
+import { BlockOptions } from './BlockOptions';
+import { MobileTimeline, type RulerBar } from './MobileTimeline';
+import { MobileInputStrip } from './MobileInputStrip';
 import { MobileTrackDrawer } from './MobileTrackDrawer';
 import { MobileMenus, type OpenMenu } from './MobileMenus';
 import { ProjectList } from './ProjectList';
@@ -61,8 +49,8 @@ interface MobileShellProps {
   ensureAudio: () => Promise<InstrumentPool>;
 }
 
-/** What is selected on the timeline: one chord or one melody note. */
-type Selection = { kind: 'chord' | 'note'; id: string } | null;
+/** The block selected on the roll, by id. */
+type Selection = { id: string } | null;
 
 const STEP_LABELS: Record<number, string> = { 0.5: '⅛', 1: '¼', 2: '½', 4: '1' };
 const PIXELS_PER_BEAT = 42;
@@ -70,15 +58,14 @@ const DEFAULT_TS = { beatsPerMeasure: 4, beatUnit: 4 };
 
 const iconButton =
   'w-11 h-11 shrink-0 rounded-xl bg-slate-800 text-slate-200 flex items-center justify-center active:bg-slate-700 disabled:text-slate-600';
-const toolButton =
-  'h-10 px-2.5 rounded-lg text-[13px] font-semibold flex items-center gap-1.5 active:bg-slate-700';
 
 /**
  * The phone editor: one instrument's phrase at a time, written with taps.
  *
  * Shares everything below the screen with the desktop editor — the project, its
- * phrases, undo, playback, auto-save — and edits the same data, so a song begun on
- * the phone opens on the desktop as chords in one lane and a melody in the next.
+ * phrases, undo, playback, auto-save — and edits the same data: the lanes written
+ * here are the instrument's sub-lanes there, and a note given tones here is a chord
+ * there.
  */
 export function MobileShell({
   isPlaying,
@@ -105,8 +92,10 @@ export function MobileShell({
   const { flush } = useLibraryAutoSave(fileIO, library);
   const hasFile = projectFileStore(s => s.ref !== null);
 
-  const [tab, setTab] = useState<InputTab>('chords');
   const [selection, setSelection] = useState<Selection>(null);
+  const [lane, setLane] = useState(0);
+  /** A lane waiting on "delete it and its notes?", with how many notes that is. */
+  const [confirmRemove, setConfirmRemove] = useState<{ lane: number; count: number } | null>(null);
   const [cursor, setCursor] = useState<number | null>(null);
   const [step, setStep] = useState<number>(1);
   const [listen, setListen] = useState(false);
@@ -117,6 +106,11 @@ export function MobileShell({
   // The phone always has a phrase open: the selected instrument's own.
   const track = project?.tracks.find(t => t.id === selectedTrackId) ?? project?.tracks[0] ?? null;
   const trackId = track?.id ?? null;
+  // Another instrument starts writing in its first lane.
+  useEffect(() => {
+    setLane(0);
+    setConfirmRemove(null);
+  }, [trackId]);
   useEffect(() => {
     if (!trackId) return;
     const state = projectStore.getState();
@@ -129,8 +123,10 @@ export function MobileShell({
   const ts = project?.timeSignature ?? DEFAULT_TS;
 
   const placed = useMemo(() => (phrase ? placedSegments(phrase, ts) : []), [phrase, ts]);
-  const chords = useMemo(() => chordRow(placed), [placed]);
-  const notes = useMemo(() => melodyRow(placed), [placed]);
+  const laneCount = laneCountOf(placed, track ? trackLaneCount(track) : 1);
+  // An undo can take away the lane being written in; fall back to the last one left.
+  const activeLane = Math.min(lane, laneCount - 1);
+  const laneBlocks = useMemo(() => laneRow(placed, activeLane), [placed, activeLane]);
   const bars: RulerBar[] = useMemo(
     () =>
       phrase
@@ -142,10 +138,8 @@ export function MobileShell({
     [phrase, ts]
   );
 
-  const selectedChord = selection?.kind === 'chord' ? (chords.find(c => c.segment.id === selection.id) ?? null) : null;
-  const selectedNote = selection?.kind === 'note' ? (notes.find(n => n.segment.id === selection.id) ?? null) : null;
-  const melodyEnd = rowEnd(notes);
-  const cursorBeat = cursor ?? melodyEnd;
+  const selected = selection ? (placed.find(p => p.segment.id === selection.id) ?? null) : null;
+  const cursorBeat = cursor ?? rowEnd(laneBlocks);
 
   const color = track ? (track.color ?? trackColorAt(project?.tracks.indexOf(track) ?? 0)) : '#60a5fa';
 
@@ -162,99 +156,79 @@ export function MobileShell({
     [ensureAudio, trackId, project, scale, ts]
   );
 
-  const faceOf = useCallback(
-    (chord: PlacedSegment): ChordFace => {
-      const own = segmentScale(chord.segment, scale);
-      const { chordSymbol, romanNumeral } = nameSegment(chord.segment, own);
-      const bits: string[] = [];
-      if (chord.segment.inversion) bits.push(`inv ${chord.segment.inversion}`);
-      if ((chord.segment.octave ?? 4) !== 4) bits.push(`oct ${chord.segment.octave}`);
-      return {
-        numeral: romanNumeral,
-        symbol: chordSymbol,
-        badge: bits.join(' · '),
-        fill: degreeFill(degreeOfSegment(chord.segment, own)),
-      };
-    },
-    [scale]
-  );
+  /** The pitches a block draws, one bar each. */
+  const pitchesOf = useCallback((segment: ChordSegment) => blockPitches(segment, scale), [scale]);
 
-  const paletteItems = useMemo(() => getPaletteItems(scale, 3, 4), [scale]);
-  const selectedDegree = selectedChord ? degreeOfSegment(selectedChord.segment, segmentScale(selectedChord.segment, scale)) : null;
-  const chordKeys = paletteItems.map((item, index) => ({
-    numeral: item.degreeLabel,
-    symbol: item.label,
-    fill: degreeFill(index),
-    current: selectedDegree === index,
-  }));
-
+  const selectedRoot = selected ? blockRootPitch(selected.segment, scale) : null;
   const pads = Array.from({ length: padCount(scale) }, (_, degree) => {
     const pitch = degreePitch(scale, degree, padOctave);
     return {
       degree: degree + 1,
       pitch,
       label: midiToNoteLabel(pitch),
-      current: selectedNote?.segment.pitch === pitch,
+      current: selectedRoot === pitch,
     };
   });
 
   const rowPitches = useMemo(
-    () => melodyRowPitches(scale, notes.map(n => n.segment.pitch ?? 60), padOctave),
-    [scale, notes, padOctave]
+    () => melodyRowPitches(scale, placed.flatMap(p => pitchesOf(p.segment)), padOctave),
+    [scale, placed, padOctave, pitchesOf]
   );
 
   if (!project || !track || !trackId) return null;
 
   // ── Gestures ────────────────────────────────────────────────────────────────
 
-  const handleChord = (index: number) => {
-    const item = paletteItems[index];
-    // Heard as it will play: a replaced chord keeps the voicing of the one it replaces.
-    const fresh = paletteItemToSegment(item, 1, scale);
-    const preview: ChordSegment = selectedChord
-      ? { ...selectedChord.segment, root: fresh.root, quality: fresh.quality, tones: fresh.tones, scale, alter: undefined }
-      : fresh;
-    if (selectedChord) replaceChord(trackId, selectedChord, item, scale);
-    else appendChord(trackId, item, scale);
-    audition(preview, 1);
-  };
-
   const handlePad = (index: number) => {
     const pitch = pads[index].pitch;
-    const note = melodyNote(pitch, step, scale);
+    const note = melodyNote(pitch, step, scale, activeLane);
     audition(note, step);
     if (listen) return;
-    if (selectedNote) {
-      repitchNote(trackId, selectedNote, pitch, scale);
+    if (selected) {
+      repitchNote(trackId, selected, pitch, scale);
       return;
     }
     writeNote(trackId, cursorBeat, note);
     setCursor(cursorBeat + step);
   };
 
-  const handleTapMelody = (note: PlacedSegment | null, beat: number) => {
-    if (note) {
-      setSelection(selection?.id === note.segment.id ? null : { kind: 'note', id: note.segment.id });
-      setTab('melody');
-      audition(note.segment, note.segment.duration);
+  const handleTap = (block: PlacedSegment | null, beat: number) => {
+    if (block) {
+      setSelection(selection?.id === block.segment.id ? null : { id: block.segment.id });
+      // Picking a block in another lane goes to work in that lane.
+      if (laneOf(block.segment) !== activeLane) {
+        setLane(laneOf(block.segment));
+        setCursor(null);
+      }
+      audition(block.segment, block.segment.duration);
       return;
     }
     // An empty spot moves the cursor there, on the step grid.
     setSelection(null);
     setCursor(Math.max(0, Math.floor(beat / step) * step));
-    setTab('melody');
   };
 
-  const handlePickChord = (chord: PlacedSegment | null) => {
-    setSelection(chord ? { kind: 'chord', id: chord.segment.id } : null);
-    if (chord) {
-      setTab('chords');
-      audition(chord.segment, 1);
-    }
+  const switchLane = (next: number) => {
+    setSelection(null);
+    setCursor(null);
+    setConfirmRemove(null);
+    setLane(next);
   };
 
-  const nextNoteStart = selectedNote
-    ? (notes.find(n => n.start > selectedNote.start && (n.segment.lane ?? 0) === (selectedNote.segment.lane ?? 0))?.start ?? null)
+  /** Remove a lane and go on writing in the one below it. */
+  const removeLaneNow = (target: number) => {
+    removeLane(trackId, target);
+    switchLane(Math.max(0, target - 1));
+  };
+
+  // An empty lane goes at once; one with notes in it asks first.
+  const handleRemoveLane = () => {
+    if (laneBlocks.length === 0) removeLaneNow(activeLane);
+    else setConfirmRemove({ lane: activeLane, count: laneBlocks.length });
+  };
+
+  const nextNoteStart = selected
+    ? (laneRow(placed, laneOf(selected.segment)).find(p => p.start > selected.start)?.start ?? null)
     : null;
 
   const keyValue = `${project.key}:${project.keyMode}`;
@@ -369,98 +343,64 @@ export function MobileShell({
         </div>
       )}
 
+      {confirmRemove && (
+        <div role="alertdialog" aria-label="Remove lane" className="shrink-0 flex items-center gap-3 rounded-xl bg-rose-900/60 px-3 py-1.5 text-sm">
+          <span className="flex-1">
+            Delete Lane {confirmRemove.lane + 1} and its {confirmRemove.count} {confirmRemove.count === 1 ? 'note' : 'notes'}?
+          </span>
+          <button
+            type="button"
+            className="h-10 px-3 rounded-lg bg-rose-600 font-semibold active:bg-rose-700"
+            onClick={() => removeLaneNow(confirmRemove.lane)}
+          >
+            Delete
+          </button>
+          <button type="button" className="h-10 px-3 rounded-lg bg-slate-800 font-semibold" onClick={() => setConfirmRemove(null)}>
+            Cancel
+          </button>
+        </div>
+      )}
+
       <div className="relative flex-1 min-h-0 flex">
         <MobileTimeline
           bars={bars}
-          chords={chords}
-          notes={notes}
+          blocks={placed}
+          activeLane={activeLane}
           rowPitches={rowPitches}
-          faceOf={faceOf}
+          pitchesOf={pitchesOf}
           noteColor={color}
           selectedId={selection?.id ?? null}
-          cursorBeat={tab === 'melody' && !selectedNote ? cursorBeat : null}
+          cursorBeat={selected ? null : cursorBeat}
           playheadBeat={isPlaying || isPaused ? Math.max(0, playheadBeat) : null}
           pixelsPerBeat={PIXELS_PER_BEAT}
-          onPickChord={handlePickChord}
-          onTapMelody={handleTapMelody}
+          // Under the block toolbar, so a chord's top notes stay in sight while it is edited.
+          topInset={selected ? 48 : 0}
+          onTap={handleTap}
         />
 
-        {selectedChord && (
-          // Along the bottom, over the melody's low rows rather than the chords: the
-          // chords beside the selected one are what the next tap is weighed against.
-          <div role="toolbar" aria-label="Chord actions" className="absolute bottom-1.5 right-2 h-11 flex items-center gap-0.5 px-1 rounded-xl bg-slate-800 border border-slate-700 shadow-2xl">
-            <span className="text-[13px] font-bold px-2">{faceOf(selectedChord).numeral} · {faceOf(selectedChord).symbol}</span>
-            <button type="button" className={toolButton} onClick={() => invertChord(trackId, selectedChord)}>
-              <Icon name="invert" size={16} />Invert
-            </button>
-            <button type="button" className={toolButton} aria-label="Octave down" onClick={() => shiftChordOctave(trackId, selectedChord, -1)}>
-              Oct −
-            </button>
-            <button type="button" className={toolButton} aria-label="Octave up" onClick={() => shiftChordOctave(trackId, selectedChord, 1)}>
-              Oct +
-            </button>
-            <button
-              type="button"
-              className={toolButton}
-              onClick={() => {
-                const copy = duplicateChord(trackId, selectedChord);
-                if (copy) setSelection({ kind: 'chord', id: copy });
-              }}
-            >
-              <Icon name="copy" size={16} />Duplicate
-            </button>
-            <button
-              type="button"
-              className={`${toolButton} text-rose-300`}
-              onClick={() => {
-                deleteChord(selectedChord);
-                setSelection(null);
-              }}
-            >
-              <Icon name="trash" size={16} />Delete
-            </button>
-            <button type="button" className={`${toolButton} w-10 justify-center px-0`} aria-label="Done" onClick={() => setSelection(null)}>
-              <Icon name="check" size={16} />
-            </button>
-          </div>
-        )}
-
-        {selectedNote && (
-          <div role="toolbar" aria-label="Note actions" className="absolute top-1 right-2 h-11 flex items-center gap-0.5 px-1 rounded-xl bg-slate-800 border border-slate-700 shadow-2xl">
-            <span className="text-[13px] font-bold px-2">Note · {midiToNoteLabel(selectedNote.segment.pitch ?? 60)}</span>
-            <button type="button" className={toolButton} onClick={() => resizeNote(trackId, selectedNote, 0.5, nextNoteStart)}>
-              Shorter
-            </button>
-            <button type="button" className={toolButton} onClick={() => resizeNote(trackId, selectedNote, 2, nextNoteStart)}>
-              Longer
-            </button>
-            <button
-              type="button"
-              className={`${toolButton} text-rose-300`}
-              onClick={() => {
-                deleteNote(selectedNote);
-                setSelection(null);
-              }}
-            >
-              <Icon name="trash" size={16} />Delete
-            </button>
-            <button type="button" className={`${toolButton} w-10 justify-center px-0`} aria-label="Done" onClick={() => setSelection(null)}>
-              <Icon name="check" size={16} />
-            </button>
-          </div>
+        {selected && (
+          <BlockOptions
+            key={selected.segment.id}
+            trackId={trackId}
+            target={selected}
+            scale={scale}
+            bpm={project.bpm}
+            nextStart={nextNoteStart}
+            onDone={() => setSelection(null)}
+          />
         )}
       </div>
 
       <MobileInputStrip
-        tab={tab}
-        onTab={next => {
-          setTab(next);
-          if (next === 'chords' && selection?.kind === 'note') setSelection(null);
-          if (next === 'melody' && selection?.kind === 'chord') setSelection(null);
+        lane={activeLane}
+        laneCount={laneCount}
+        onLane={switchLane}
+        onAddLane={() => {
+          const added = addLane(trackId);
+          if (added !== null) switchLane(added);
         }}
-        chordKeys={chordKeys}
-        replacingChord={selectedChord !== null}
-        onChord={handleChord}
+        onRemoveLane={handleRemoveLane}
+        laneColor={color}
         pads={pads}
         onPad={handlePad}
         onRest={() => {
@@ -493,6 +433,8 @@ export function MobileShell({
             // Whatever was selected belonged to the project on screen before.
             setSelection(null);
             setCursor(null);
+            setLane(0);
+            setConfirmRemove(null);
             setMenu(null);
           }}
         />

@@ -1,27 +1,27 @@
 /**
- * The phone editor's view of a phrase: one row of chords, one row of melody.
+ * The phone editor's view of a phrase: one piano roll, its blocks in lanes.
  *
  * The desktop editor shows a phrase as stacked sub-lanes of blocks, any of which may
- * be a chord or a single note. The phone has room for neither the lanes nor the
- * freedom, so it reads the same data as two rows — chords and melody — split by what
- * each block *is* rather than by which lane it sits in. A phrase written on the phone
- * keeps chords in lane 0 and melody in lane 1, so it opens on the desktop as the two
- * lanes it looks like; a phrase written on the desktop still reads sensibly here.
+ * be a chord or a single note. The phone draws every lane on the same roll, one bar
+ * per sounding pitch, and writes into one lane at a time: lanes are what let two
+ * lines overlap, since blocks may not overlap within a lane. A chord is a note with
+ * tones stacked on it, edited where it stands, so the phone needs no chord row; a
+ * phrase written with an older phone build (chords in lane 0, melody in lane 1)
+ * reads as two lanes.
  *
  * Everything in this module is pure: positions in, positions out. The store writes
  * live in `src/components/mobile/mobileActions.ts`.
  */
-import { getScalePitches, octaveForDegree } from '@/engine/scales';
+import { getScalePitches, octaveForDegree, segmentScale } from '@/engine/scales';
+import { diatonicChordAt, midiToOctave, segmentChordTones, SEMITONE_TO_NOTE } from '@/engine/chords';
+import { resolveSegmentChord } from '@/engine/chordOperations';
+import { nameSegment } from '@/engine/palette';
+import { voicedPitches } from '@/engine/voicing';
 import { PHRASE_TRACK_KEY } from '@/engine/phrases';
-import { barChords, getBarBeats, getBarStartBeat, getTotalBeats, withStartBeats } from '@/engine/timeline';
+import { barChords, getBarStartBeat, getTotalBeats, laneOf, withStartBeats } from '@/engine/timeline';
 import type { ChordSegment, Phrase, Scale, TimeSignature } from '@/types/music';
 
-/** The sub-lane chords are written to. */
-export const CHORD_LANE = 0;
-/** The sub-lane melody notes are written to. */
-export const MELODY_LANE = 1;
-
-/** Velocity the degree pads write at: above the palette's 50, so a tune sits over its chords. */
+/** Velocity the degree pads write at. */
 export const MELODY_VELOCITY = 80;
 
 /** Note lengths the step button cycles through, in beats. */
@@ -43,47 +43,84 @@ export function placedSegments(phrase: Phrase, projectTs: TimeSignature): Placed
         start: offset + (segment.startBeat ?? 0),
       }));
     })
-    .sort((a, b) => a.start - b.start || (a.segment.lane ?? 0) - (b.segment.lane ?? 0));
+    .sort((a, b) => a.start - b.start || laneOf(a.segment) - laneOf(b.segment));
 }
 
-/** Whether a block belongs on the melody row. */
-export function isMelodyBlock(segment: ChordSegment): boolean {
-  return segment.kind === 'note';
+/**
+ * A single note turned into a one-tone, degree-based block at the same pitch, so
+ * tones can be stacked on it and octaves doubled.
+ *
+ * Not `convertSegmentKind`: that reads the register from `segment.octave`, which a
+ * note block does not carry, and would drop the note into octave 4. A chord's
+ * `octave` is its root's own register, so the pitch's octave is the one to keep.
+ *
+ * @returns The block, or null for a pitch outside the scale — there is no degree to
+ *   stack thirds from — or for a block that is not a pitched note.
+ */
+export function noteToStack(segment: ChordSegment, scale: Scale): ChordSegment | null {
+  if (segment.kind !== 'note' || segment.pitch === undefined) return null;
+  const pitchClass = ((segment.pitch % 12) + 12) % 12;
+  const degree = getScalePitches(scale.root, scale.type).indexOf(pitchClass);
+  if (degree === -1) return null;
+  const triad = diatonicChordAt(scale, degree, 3);
+  if (!triad) return null;
+
+  const stack: ChordSegment = {
+    ...segment,
+    kind: 'chord',
+    pitch: undefined,
+    alter: undefined,
+    root: SEMITONE_TO_NOTE[pitchClass],
+    quality: triad.quality,
+    qualityPinned: undefined,
+    romanNumeral: triad.romanNumeral,
+    octave: midiToOctave(segment.pitch),
+    tones: [0],
+    inversion: undefined,
+    scale,
+  };
+  return { ...stack, ...nameSegment(stack, scale) };
 }
 
-/** The chord row: every block that is not a single note. */
-export function chordRow(placed: PlacedSegment[]): PlacedSegment[] {
-  return placed.filter(p => !isMelodyBlock(p.segment));
+/**
+ * The MIDI pitches a block sounds, lowest first: a note's own, or a chord's voiced
+ * stack with its doublings — the same arithmetic playback runs.
+ */
+export function blockPitches(segment: ChordSegment, fallbackScale: Scale): number[] {
+  if (segment.kind === 'note') return segment.pitch === undefined ? [] : [segment.pitch];
+  const scale = segmentScale(segment, fallbackScale);
+  const { rootSemitone } = resolveSegmentChord(segment, scale);
+  const baseMidi = ((segment.octave ?? 4) + 1) * 12 + rootSemitone;
+  const pitches = voicedPitches(segmentChordTones(segment, scale), segment.inversion ?? 0, baseMidi, segment.voicing);
+  return [...new Set(pitches)].sort((a, b) => a - b);
 }
 
-/** The melody row: every single-note block. */
-export function melodyRow(placed: PlacedSegment[]): PlacedSegment[] {
-  return placed.filter(p => isMelodyBlock(p.segment));
+/**
+ * The pitch a melody block hangs from — a note's own, or a stack's root — which is
+ * what the pads show as current and re-pitch.
+ */
+export function blockRootPitch(segment: ChordSegment, fallbackScale: Scale): number {
+  if (segment.kind === 'note') return segment.pitch ?? 60;
+  const { rootSemitone } = resolveSegmentChord(segment, segmentScale(segment, fallbackScale));
+  return ((segment.octave ?? 4) + 1) * 12 + rootSemitone;
+}
+
+/** The blocks of one lane, in time order. */
+export function laneRow(placed: PlacedSegment[], lane: number): PlacedSegment[] {
+  return placed.filter(p => laneOf(p.segment) === lane);
+}
+
+/**
+ * How many lanes the lane switcher offers: as many as the instrument shows, and
+ * never fewer than the phrase uses.
+ */
+export function laneCountOf(placed: PlacedSegment[], trackLanes: number): number {
+  return placed.reduce((count, p) => Math.max(count, laneOf(p.segment) + 1), Math.max(1, trackLanes));
 }
 
 /** Where a row ends, in beats: the latest end of anything in it, or 0 when empty. */
 export function rowEnd(row: PlacedSegment[]): number {
   return row.reduce((end, p) => Math.max(end, p.start + p.segment.duration), 0);
-}
-
-/** The blocks of a row that start at or after a beat — what an insert or delete shifts. */
-export function startingFrom(row: PlacedSegment[], beat: number, exceptId?: string): PlacedSegment[] {
-  return row.filter(p => p.start >= beat - 1e-9 && p.segment.id !== exceptId);
-}
-
-/**
- * How many beats the bar holding a beat has, so an appended chord fills one bar.
- *
- * Past the last bar it is the bar the phrase would grow next, which takes the
- * project's own metre — the same rule `setPhraseLength` follows.
- */
-export function barBeatsAt(phrase: Phrase, projectTs: TimeSignature, beat: number): number {
-  for (let i = 0; i < phrase.bars.length; i++) {
-    const start = getBarStartBeat(phrase.bars, i, projectTs);
-    const beats = getBarBeats(phrase.bars[i], projectTs);
-    if (beat < start + beats) return beats;
-  }
-  return projectTs.beatsPerMeasure * (4 / projectTs.beatUnit);
 }
 
 /**
@@ -95,19 +132,6 @@ export function barsNeededFor(phrase: Phrase, projectTs: TimeSignature, endBeat:
   if (endBeat <= total + 1e-9) return null;
   const perBar = projectTs.beatsPerMeasure * (4 / projectTs.beatUnit);
   return phrase.bars.length + Math.ceil((endBeat - total - 1e-9) / perBar);
-}
-
-/**
- * A chord's colour on the phone, by the job its degree does in a seven-note key.
- *
- * Tonic family (1, 3, 6) blue, subdominant (2, 4) teal, dominant (5, 7) orange — the
- * three colours differ in lightness as well as hue, and white text reads on each.
- * Other scales take the same colour by position.
- */
-const FUNCTION_FILLS = ['#2563eb', '#0f766e', '#2563eb', '#0f766e', '#c2410c', '#2563eb', '#c2410c'];
-
-export function degreeFill(degree: number): string {
-  return FUNCTION_FILLS[((degree % FUNCTION_FILLS.length) + FUNCTION_FILLS.length) % FUNCTION_FILLS.length];
 }
 
 /** How many degree pads a scale gets: each degree once, plus the tonic an octave up. */
@@ -132,7 +156,7 @@ export function degreePitch(scale: Scale, degree: number, octave: number): numbe
 }
 
 /**
- * The pitches the melody row draws as its rows, highest first.
+ * The pitches the roll draws as its rows, highest first.
  *
  * Every pitch of the scale between the lowest and highest of the notes *and* the pads'
  * current range, so the row never jumps when a note is added within the pads' reach,
@@ -154,12 +178,14 @@ export function melodyRowPitches(scale: Scale, notePitches: number[], padOctave:
 }
 
 /**
- * Which note a tap on the melody row means, or null for none.
+ * Which block a tap on the roll means, or null for none.
  *
  * A note is drawn as a thin bar, far thinner than a fingertip, so the tap picks the
  * nearest note *under the finger's column* within a finger's reach vertically, rather
- * than requiring the bar itself to be hit.
+ * than requiring the bar itself to be hit. A harmonised note is hit on any of its
+ * pitches.
  *
+ * @param pitchesOf - The pitches a block draws, one bar each.
  * @param beat - Where the tap landed, in beats.
  * @param rowIndexAt - The (fractional) row the tap landed on, 0 at the top.
  * @param reachRows - How many rows away a note may still be picked.
@@ -169,13 +195,14 @@ export function noteAtTap(
   rowOf: (pitch: number) => number,
   beat: number,
   rowIndexAt: number,
-  reachRows: number
+  reachRows: number,
+  pitchesOf: (segment: ChordSegment) => number[] = s => [s.pitch ?? 60]
 ): PlacedSegment | null {
   let best: PlacedSegment | null = null;
   let bestDistance = Infinity;
   for (const note of notes) {
     if (beat < note.start || beat > note.start + note.segment.duration) continue;
-    const distance = Math.abs(rowOf(note.segment.pitch ?? 60) + 0.5 - rowIndexAt);
+    const distance = Math.min(...pitchesOf(note.segment).map(p => Math.abs(rowOf(p) + 0.5 - rowIndexAt)));
     if (distance <= reachRows && distance < bestDistance) {
       best = note;
       bestDistance = distance;

@@ -10,17 +10,26 @@
   refuses to pick, so everything here targets the device by serial.
 
   A phone paired once (Wireless debugging → Pair device with pairing code) is
-  found again by adb's mDNS discovery on its own; no `adb connect` is needed.
+  usually found again by adb's mDNS discovery on its own. When it is not — the
+  adb server started before the phone was on the network, or mDNS was slow —
+  `connect` asks mDNS for the phone's current wireless-debugging address and
+  connects to it, or connects to the IP:port given (shown on the phone under
+  Wireless debugging, and different every time it is switched on).
 
 .EXAMPLE
   ./scripts/android.ps1 install
   ./scripts/android.ps1 launch
   ./scripts/android.ps1 devices
+  ./scripts/android.ps1 connect
+  ./scripts/android.ps1 connect 192.168.1.20:41234
 #>
 param(
   [Parameter(Mandatory = $true)]
-  [ValidateSet('install', 'launch', 'devices')]
-  [string] $Action
+  [ValidateSet('install', 'launch', 'devices', 'connect')]
+  [string] $Action,
+
+  # For `connect`: the phone's IP:port. Empty to find it through mDNS.
+  [string] $Address = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -67,6 +76,31 @@ function Get-OnlineDevice {
 switch ($Action) {
   'devices' {
     & $adb devices -l
+  }
+  'connect' {
+    $addresses = if ($Address.Trim()) {
+      @($Address.Trim())
+    } else {
+      # Lines look like: "adb-<serial>-<id>\t_adb-tls-connect._tcp\t192.168.1.20:41234".
+      # Only paired phones advertise `_adb-tls-connect`; `_adb-tls-pairing` is the
+      # pairing screen, which needs a code and is the pair task's job.
+      @(& $adb mdns services |
+        Where-Object { $_ -match '_adb-tls-connect\._tcp\s+(\S+:\d+)' } |
+        ForEach-Object { $Matches[1] } |
+        Select-Object -Unique)
+    }
+    if (-not $addresses) {
+      throw 'No paired phone found on the network. On the phone, check that Wireless debugging is on and it is on the same Wi-Fi, or run this again with the IP:port shown under Wireless debugging.'
+    }
+    foreach ($target in $addresses) {
+      Write-Host "Connecting to $target"
+      $out = (& $adb connect $target) -join "`n"
+      Write-Host $out
+      # adb exits 0 even when it fails to connect; the message is the only signal.
+      if ($out -notmatch 'connected to') { throw "Could not connect to $target. Is it still the address shown under Wireless debugging?" }
+    }
+    $device = Get-OnlineDevice
+    Write-Host "Online: $($device.Serial) $($device.Model)"
   }
   'install' {
     if (-not (Test-Path $apk)) { throw "No APK at $apk. Run the build task first." }

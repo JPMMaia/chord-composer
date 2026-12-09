@@ -63,6 +63,20 @@ export type SegmentKind = 'note' | 'chord';
  */
 export const MAX_CHORD_TONE = 4;
 
+/**
+ * The fourth: the one chord tone that is *added* rather than stacked.
+ *
+ * Not a third above anything, so it does not fit the 0-4 run, and it takes the next
+ * free index rather than slotting in between the third and the fifth: every stored
+ * stack, offset and doubling keeps meaning what it meant. It sounds the key's fourth
+ * degree above the root, within the octave — between the third and the fifth — so
+ * with the third it is an add4, and without it a sus4.
+ */
+export const FOURTH_TONE = 5;
+
+/** The highest tone index a stack may name: the stacked thirds, then the fourth. */
+export const MAX_TONE_INDEX = FOURTH_TONE;
+
 /** How a chord's tones are spread across registers. Absent reads as 'close'. */
 export type SpacingPreset = 'close' | 'open' | 'drop2' | 'drop3';
 
@@ -171,7 +185,8 @@ export interface ChordSegment {
   inversion?: number;
   quality?: ChordQuality;
   /**
-   * Which chord tones this block sounds, ascending, each in `0..MAX_CHORD_TONE`.
+   * Which chord tones this block sounds, ascending, each in `0..MAX_TONE_INDEX`:
+   * 0 root, 1 third, 2 fifth, 3 seventh, 4 ninth, 5 the added fourth.
    *
    * The stack's *size* and its *shape* in one field: `[0]` is a single tone, `[0,1]`
    * a third dyad, `[0,2]` a fifth dyad, `[0,1,2]` a triad, `[0,1,2,3,4]` a ninth,

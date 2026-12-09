@@ -1,16 +1,17 @@
 import { describe, it, expect } from 'vitest';
 import {
   barsNeededFor,
-  chordRow,
-  degreeFill,
+  blockPitches,
+  blockRootPitch,
   degreePitch,
-  melodyRow,
+  laneCountOf,
+  laneRow,
   melodyRowPitches,
   noteAtTap,
+  noteToStack,
   padCount,
   placedSegments,
   rowEnd,
-  startingFrom,
 } from '@/engine/mobileEdit';
 import { createPhrase, PHRASE_TRACK_KEY } from '@/engine/phrases';
 import type { ChordSegment, Phrase, Scale } from '@/types/music';
@@ -37,7 +38,7 @@ function phraseWith(byBar: ChordSegment[][]): Phrase {
   return phrase;
 }
 
-describe('reading a phrase as two rows', () => {
+describe('reading a phrase in lanes', () => {
   const phrase = phraseWith([
     [chord('I', 0), note('e', 0, 64), note('g', 1, 67)],
     [chord('V', 0), note('c', 2, 72, 2)],
@@ -54,20 +55,27 @@ describe('reading a phrase as two rows', () => {
     ]);
   });
 
-  it('splits chords from melody by what a block is', () => {
-    expect(chordRow(placed).map(p => p.segment.id)).toEqual(['I', 'V']);
-    expect(melodyRow(placed).map(p => p.segment.id)).toEqual(['e', 'g', 'c']);
+  it('splits blocks by the lane they sit in, whatever they are', () => {
+    expect(laneRow(placed, 0).map(p => p.segment.id)).toEqual(['I', 'V']);
+    expect(laneRow(placed, 1).map(p => p.segment.id)).toEqual(['e', 'g', 'c']);
+    expect(laneRow(placed, 2)).toEqual([]);
   });
 
-  it('ends each row where its last block ends', () => {
-    expect(rowEnd(chordRow(placed))).toBe(8);
-    expect(rowEnd(melodyRow(placed))).toBe(8);
+  it('reads a block with no lane as lane 0', () => {
+    const loose = placedSegments(phraseWith([[{ ...note('x', 0, 60), lane: undefined }]]), FOUR_FOUR);
+    expect(laneRow(loose, 0).map(p => p.segment.id)).toEqual(['x']);
+  });
+
+  it('offers as many lanes as the instrument shows, and never fewer than are used', () => {
+    expect(laneCountOf(placed, 1)).toBe(2);
+    expect(laneCountOf(placed, 3)).toBe(3);
+    expect(laneCountOf([], 0)).toBe(1);
+  });
+
+  it('ends each lane where its last block ends', () => {
+    expect(rowEnd(laneRow(placed, 0))).toBe(8);
+    expect(rowEnd(laneRow(placed, 1))).toBe(8);
     expect(rowEnd([])).toBe(0);
-  });
-
-  it('finds what an insert at a beat would push along', () => {
-    expect(startingFrom(chordRow(placed), 4).map(p => p.segment.id)).toEqual(['V']);
-    expect(startingFrom(chordRow(placed), 0, 'I').map(p => p.segment.id)).toEqual(['V']);
   });
 });
 
@@ -102,7 +110,7 @@ describe('degree pads', () => {
   });
 });
 
-describe('the melody row', () => {
+describe('the roll', () => {
   it('spans the pads in scale steps, highest first', () => {
     expect(melodyRowPitches(C_MAJOR, [], 4)).toEqual([72, 71, 69, 67, 65, 64, 62, 60]);
   });
@@ -117,9 +125,7 @@ describe('the melody row', () => {
   it('picks the nearest note under a fingertip', () => {
     const rows = melodyRowPitches(C_MAJOR, [], 4);
     const rowOf = (pitch: number) => rows.indexOf(pitch);
-    const notes = melodyRow(
-      placedSegments(phraseWith([[note('e', 0, 64), note('g', 1, 67)]]), FOUR_FOUR)
-    );
+    const notes = placedSegments(phraseWith([[note('e', 0, 64), note('g', 1, 67)]]), FOUR_FOUR);
 
     // E4 sits on row 5; a tap a row and a half below it still finds it.
     expect(noteAtTap(notes, rowOf, 0.5, 7, 2)?.segment.id).toBe('e');
@@ -132,11 +138,38 @@ describe('the melody row', () => {
   });
 });
 
-describe('chord colours', () => {
-  it('colours by function and differs between the three', () => {
-    expect(degreeFill(0)).toBe(degreeFill(5));
-    expect(degreeFill(1)).toBe(degreeFill(3));
-    expect(degreeFill(4)).toBe(degreeFill(6));
-    expect(new Set([degreeFill(0), degreeFill(1), degreeFill(4)]).size).toBe(3);
+describe('harmonised notes', () => {
+  it('turns a note into a one-tone stack at the same pitch', () => {
+    const stack = noteToStack(note('e', 0, 64), C_MAJOR)!;
+    expect(stack).toMatchObject({ id: 'e', kind: 'chord', root: 'E', octave: 4, tones: [0], lane: 1 });
+    expect(stack.pitch).toBeUndefined();
+    expect(blockPitches(stack, C_MAJOR)).toEqual([64]);
+    expect(blockRootPitch(stack, C_MAJOR)).toBe(64);
+  });
+
+  it('keeps a high or low note in its own register', () => {
+    expect(blockPitches(noteToStack(note('b', 0, 47), C_MAJOR)!, C_MAJOR)).toEqual([47]);
+    expect(blockPitches(noteToStack(note('a', 0, 81), C_MAJOR)!, C_MAJOR)).toEqual([81]);
+  });
+
+  it('has no stack for a note outside the key', () => {
+    expect(noteToStack(note('x', 0, 61), C_MAJOR)).toBeNull();
+  });
+
+  it('sounds the stacked tones in thirds of the key', () => {
+    const stack = { ...noteToStack(note('e', 0, 64), C_MAJOR)!, tones: [0, 1, 2] };
+    expect(blockPitches(stack, C_MAJOR)).toEqual([64, 67, 71]);
+  });
+
+  it('keeps a stacked note in its lane, and is picked by any of its tones', () => {
+    const stack = { ...noteToStack(note('e', 0, 64), C_MAJOR)!, tones: [0, 1], startBeat: 0 };
+    const placed = placedSegments(phraseWith([[chord('I', 0), stack]]), FOUR_FOUR);
+    expect(laneRow(placed, 1).map(p => p.segment.id)).toEqual(['e']);
+
+    const rows = melodyRowPitches(C_MAJOR, [], 4);
+    const rowOf = (pitch: number) => rows.indexOf(pitch);
+    const pitchesOf = (s: ChordSegment) => blockPitches(s, C_MAJOR);
+    // G4 sits on row 3; the stack's root E4 is two rows below, out of a one-row reach.
+    expect(noteAtTap(laneRow(placed, 1), rowOf, 0.5, 3.5, 1, pitchesOf)?.segment.id).toBe('e');
   });
 });

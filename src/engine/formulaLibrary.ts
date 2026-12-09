@@ -21,7 +21,7 @@ import type { ChordQuality, ScaleType } from '@/types/music';
 import type { FormulaGroup, FormulaScaleRef, FormulaStep, MelodicFormula } from '@/engine/formulas';
 import type { FileFilter } from '@/engine/projectFile';
 import { CHORD_INTERVALS, readStackTones } from '@/engine/chords';
-import { MAX_CHORD_TONE } from '@/types/music';
+import { MAX_TONE_INDEX } from '@/types/music';
 import { SCALE_INTERVALS } from '@/engine/scales';
 import { readVoicing } from '@/engine/voicing';
 
@@ -136,10 +136,11 @@ function readStep(raw: unknown): FormulaStep | null {
       ? (s.quality as ChordQuality)
       : undefined;
   // Clamped to the widest stack this app can build, not to a seventh: a ninth has a
-  // fourth inversion, and clamping to 3 would quietly return it to root position.
+  // fourth inversion — a ninth with an added fourth a fifth — and clamping to 3 would
+  // quietly return it to root position.
   const inversion =
     isChord && typeof s.inversion === 'number' && Number.isFinite(s.inversion)
-      ? Math.max(0, Math.min(MAX_CHORD_TONE, Math.round(s.inversion))) || undefined
+      ? Math.max(0, Math.min(MAX_TONE_INDEX, Math.round(s.inversion))) || undefined
       : undefined;
   // The same reader a project file's stack goes through, so the two documents cannot
   // come to disagree about what a hand-edited one means.

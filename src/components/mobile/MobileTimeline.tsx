@@ -1,5 +1,7 @@
 import { useEffect, useRef, type MouseEvent as ReactMouseEvent } from 'react';
 import { noteAtTap, type PlacedSegment } from '@/engine/mobileEdit';
+import { laneOf } from '@/engine/timeline';
+import type { ChordSegment } from '@/types/music';
 
 /** One bar of the ruler: where it starts and how long it is, in beats. */
 export interface RulerBar {
@@ -7,62 +9,56 @@ export interface RulerBar {
   beats: number;
 }
 
-/** How a chord block reads, worked out by the shell from the block and its key. */
-export interface ChordFace {
-  numeral: string;
-  symbol: string;
-  badge: string;
-  fill: string;
-}
-
 interface MobileTimelineProps {
   bars: RulerBar[];
-  chords: PlacedSegment[];
-  notes: PlacedSegment[];
-  /** The melody row's pitches, highest first — one row each. */
+  /** Every block of the phrase, in every lane. */
+  blocks: PlacedSegment[];
+  /** The lane being written in: drawn solid, the others dimmed behind it. */
+  activeLane: number;
+  /** The roll's pitches, highest first — one row each. */
   rowPitches: number[];
-  faceOf: (chord: PlacedSegment) => ChordFace;
+  /** The pitches a block sounds, one bar each: one for a note, several for a stack. */
+  pitchesOf: (segment: ChordSegment) => number[];
   noteColor: string;
   selectedId: string | null;
-  /** Where the next melody note goes, or null to hide the cursor. */
+  /** Where the next note goes, or null to hide the cursor. */
   cursorBeat: number | null;
   /** The playhead in phrase beats, or null when nothing is playing. */
   playheadBeat: number | null;
   pixelsPerBeat: number;
-  onPickChord: (chord: PlacedSegment | null) => void;
-  /** A tap on the melody row: the note it picked, or null and the beat it landed on. */
-  onTapMelody: (note: PlacedSegment | null, beat: number) => void;
+  /** Room kept clear above the highest row, in px, for a toolbar drawn over the roll. */
+  topInset?: number;
+  /** A tap on the roll: the block it picked, or null and the beat it landed on. */
+  onTap: (block: PlacedSegment | null, beat: number) => void;
 }
 
-/** The chord row's height, in px; the melody row takes the rest. */
-const CHORD_ROW_PX = 56;
 const RULER_PX = 24;
-/** Width of the row labels on the left. */
-const LABEL_PX = 64;
 /** Room past the last bar, so the cursor at the end is not against the edge. */
 const TAIL_PX = 96;
-/** How far, in rows, a tap may be from a note and still pick it: a fingertip. */
+/** How far, in px, a tap may be from a note and still pick it: a fingertip. */
 const REACH_PX = 22;
 
+const BREAK_BADGES: Record<string, string> = { arpeggio: 'arp', strum: 'strum' };
+
 /**
- * The open phrase as two rows: chords over melody, under a bar ruler.
+ * The open phrase as one piano roll under a bar ruler, every lane on it.
  *
  * Scrolls sideways with the finger, the native way; nothing here captures the
  * pointer, so a swipe is a scroll and a tap is a tap.
  */
 export function MobileTimeline({
   bars,
-  chords,
-  notes,
+  blocks,
+  activeLane,
   rowPitches,
-  faceOf,
+  pitchesOf,
   noteColor,
   selectedId,
   cursorBeat,
   playheadBeat,
   pixelsPerBeat,
-  onPickChord,
-  onTapMelody,
+  topInset = 0,
+  onTap,
 }: MobileTimelineProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const totalBeats = bars.reduce((sum, bar) => sum + bar.beats, 0);
@@ -86,29 +82,28 @@ export function MobileTimeline({
   }, [focusBeat, pixelsPerBeat]);
 
   // A click rather than a pointer-down: the browser sends no click for a touch that
-  // turned into a scroll, so swiping the row along never moves the cursor.
-  const handleMelodyTap = (e: ReactMouseEvent<HTMLDivElement>) => {
+  // turned into a scroll, so swiping the roll along never moves the cursor.
+  const handleTap = (e: ReactMouseEvent<HTMLDivElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
     const beat = (e.clientX - rect.left) / pixelsPerBeat;
-    const rowHeight = rect.height / Math.max(1, rowPitches.length);
-    const row = (e.clientY - rect.top) / rowHeight;
+    const rowHeight = (rect.height - topInset) / Math.max(1, rowPitches.length);
+    const row = (e.clientY - rect.top - topInset) / rowHeight;
     const reach = REACH_PX / rowHeight;
-    onTapMelody(noteAtTap(notes, rowOf, beat, row, reach), beat);
+    // The lane being written in wins a tap where lanes overlap; another lane's block
+    // is still reachable where this one has nothing.
+    const own = blocks.filter(b => laneOf(b.segment) === activeLane);
+    const picked = noteAtTap(own, rowOf, beat, row, reach, pitchesOf) ?? noteAtTap(blocks, rowOf, beat, row, reach, pitchesOf);
+    onTap(picked, beat);
   };
+
+  // The active lane last, so it draws over the dimmed ones.
+  const ordered = [
+    ...blocks.filter(b => laneOf(b.segment) !== activeLane),
+    ...blocks.filter(b => laneOf(b.segment) === activeLane),
+  ];
 
   return (
     <div className="flex flex-1 min-h-0 bg-slate-950 rounded-2xl overflow-hidden">
-      <div
-        className="shrink-0 flex flex-col border-r border-slate-800 text-xs font-semibold text-slate-400"
-        style={{ width: LABEL_PX }}
-      >
-        <div style={{ height: RULER_PX }} />
-        <div className="flex items-center pl-3 border-t border-slate-800" style={{ height: CHORD_ROW_PX }}>
-          Chords
-        </div>
-        <div className="flex-1 flex items-center pl-3 border-t border-slate-800">Melody</div>
-      </div>
-
       <div ref={scrollRef} className="flex-1 min-w-0 overflow-x-auto overflow-y-hidden">
         <div className="relative h-full flex flex-col" style={{ width }}>
           <div className="flex font-mono text-[11px] text-slate-400" style={{ height: RULER_PX }}>
@@ -124,43 +119,9 @@ export function MobileTimeline({
           </div>
 
           <div
-            className="relative border-t border-slate-800"
-            style={{ height: CHORD_ROW_PX }}
-            onClick={e => {
-              if (e.target === e.currentTarget) onPickChord(null);
-            }}
-          >
-            {chords.map(chord => {
-              const face = faceOf(chord);
-              const selected = chord.segment.id === selectedId;
-              return (
-                <button
-                  key={chord.segment.id}
-                  type="button"
-                  aria-label={`Chord ${face.numeral}, ${face.symbol}`}
-                  aria-pressed={selected}
-                  onClick={() => onPickChord(selected ? null : chord)}
-                  className="absolute top-1.5 flex items-center gap-2 px-2.5 rounded-xl text-white text-left overflow-hidden"
-                  style={{
-                    left: chord.start * pixelsPerBeat + 2,
-                    width: Math.max(28, chord.segment.duration * pixelsPerBeat - 4),
-                    height: CHORD_ROW_PX - 12,
-                    background: face.fill,
-                    boxShadow: selected ? '0 0 0 2px #f8fafc' : 'none',
-                  }}
-                >
-                  <span className="text-[17px] font-bold">{face.numeral}</span>
-                  <span className="text-xs opacity-85 truncate">{face.symbol}</span>
-                  {face.badge && <span className="ml-auto text-[10px] opacity-85 shrink-0">{face.badge}</span>}
-                </button>
-              );
-            })}
-          </div>
-
-          <div
             className="relative flex-1 border-t border-slate-800"
-            onClick={handleMelodyTap}
-            data-testid="melody-row"
+            onClick={handleTap}
+            data-testid="roll"
             style={{
               backgroundImage: [
                 ...bars.map(
@@ -171,33 +132,57 @@ export function MobileTimeline({
               ].join(','),
             }}
           >
-            {rowPitches.map((_, index) =>
-              index % 2 === 1 ? (
-                <div
-                  key={index}
-                  className="absolute left-0 right-0 bg-slate-900/60 pointer-events-none"
-                  style={{ top: `${(index / rowPitches.length) * 100}%`, height: `${100 / rowPitches.length}%` }}
-                />
-              ) : null
-            )}
-            {notes.map(note => {
-              const selected = note.segment.id === selectedId;
-              const row = rowOf(note.segment.pitch ?? 60);
-              return (
-                <div
-                  key={note.segment.id}
-                  className="absolute rounded pointer-events-none"
-                  style={{
-                    left: note.start * pixelsPerBeat + 1,
-                    width: Math.max(6, note.segment.duration * pixelsPerBeat - 3),
-                    top: `calc(${(row / rowPitches.length) * 100}% + 1px)`,
-                    height: `calc(${100 / rowPitches.length}% - 2px)`,
-                    background: noteColor,
-                    boxShadow: selected ? '0 0 0 2px #f8fafc' : 'none',
-                  }}
-                />
-              );
-            })}
+            <div className="absolute left-0 right-0 bottom-0 pointer-events-none" style={{ top: topInset }}>
+              {rowPitches.map((_, index) =>
+                index % 2 === 1 ? (
+                  <div
+                    key={index}
+                    className="absolute left-0 right-0 bg-slate-900/60 pointer-events-none"
+                    style={{ top: `${(index / rowPitches.length) * 100}%`, height: `${100 / rowPitches.length}%` }}
+                  />
+                ) : null
+              )}
+              {ordered.flatMap(block => {
+                const selected = block.segment.id === selectedId;
+                const active = laneOf(block.segment) === activeLane;
+                const pitches = pitchesOf(block.segment);
+                const top = Math.min(...pitches.map(rowOf));
+                const badge = BREAK_BADGES[block.segment.voicing?.break?.mode ?? ''];
+                const left = block.start * pixelsPerBeat + 1;
+                const barWidth = Math.max(6, block.segment.duration * pixelsPerBeat - 3);
+                // A stack draws one bar per pitch, all of them one block.
+                const drawn = pitches.map(pitch => (
+                  <div
+                    key={`${block.segment.id}:${pitch}`}
+                    data-testid="roll-note"
+                    data-lane={laneOf(block.segment)}
+                    className="absolute rounded pointer-events-none"
+                    style={{
+                      left,
+                      width: barWidth,
+                      top: `calc(${(rowOf(pitch) / rowPitches.length) * 100}% + 1px)`,
+                      height: `calc(${100 / rowPitches.length}% - 2px)`,
+                      background: active ? noteColor : 'transparent',
+                      border: active ? 'none' : `1.5px solid ${noteColor}`,
+                      opacity: active ? 1 : 0.45,
+                      boxShadow: selected ? '0 0 0 2px #f8fafc' : 'none',
+                    }}
+                  />
+                ));
+                if (badge && pitches.length > 0) {
+                  drawn.push(
+                    <span
+                      key={`${block.segment.id}:badge`}
+                      className="absolute text-[9px] font-semibold leading-none text-slate-200 pointer-events-none"
+                      style={{ left: left + 2, top: `calc(${(top / rowPitches.length) * 100}% - 10px)` }}
+                    >
+                      {badge}
+                    </span>
+                  );
+                }
+                return drawn;
+              })}
+            </div>
             {cursorBeat !== null && (
               <div
                 className="absolute top-0 bottom-0 w-0.5 bg-indigo-300 pointer-events-none"
